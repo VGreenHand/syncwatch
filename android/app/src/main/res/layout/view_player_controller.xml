@@ -310,6 +310,13 @@
                 android:visibility="gone" />
 
             <ImageButton
+                android:id="@+id/btnVoiceMute"
+                style="@style/Widget.Sync.IconButton"
+                android:contentDescription="静音对方语音"
+                android:src="@drawable/ic_volume_up"
+                android:visibility="gone" />
+
+            <ImageButton
                 android:id="@+id/btnFullscreen"
                 style="@style/Widget.Sync.IconButton"
                 android:contentDescription="进入全屏"

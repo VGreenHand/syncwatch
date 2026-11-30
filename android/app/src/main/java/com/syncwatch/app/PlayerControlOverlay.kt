@@ -41,6 +41,7 @@ class PlayerControlOverlay @JvmOverloads constructor(
         fun onCopyRoom()
         fun onSpeed()
         fun onToggleVoiceMic()
+        fun onToggleVoiceMute()
     }
 
     var listener: Listener? = null
@@ -58,6 +59,7 @@ class PlayerControlOverlay @JvmOverloads constructor(
     private val btnMembers: ImageButton
     private val btnFullscreen: ImageButton
     private val btnVoice: ImageButton
+    private val btnVoiceMute: ImageButton
     private val btnSpeed: TextView
     private val seekBar: SeekBar
     private val currentTime: TextView
@@ -98,6 +100,7 @@ class PlayerControlOverlay @JvmOverloads constructor(
         btnMembers = findViewById(R.id.btnControllerMembers)
         btnFullscreen = findViewById(R.id.btnFullscreen)
         btnVoice = findViewById(R.id.btnVoice)
+        btnVoiceMute = findViewById(R.id.btnVoiceMute)
         btnSpeed = findViewById(R.id.btnSpeed)
         seekBar = findViewById(R.id.playerSeekBar)
         currentTime = findViewById(R.id.currentTime)
@@ -144,6 +147,10 @@ class PlayerControlOverlay @JvmOverloads constructor(
             revealControls()
             listener?.onToggleVoiceMic()
         }
+        btnVoiceMute.setOnClickListener {
+            revealControls()
+            listener?.onToggleVoiceMute()
+        }
         roomBadge.setOnClickListener {
             listener?.onCopyRoom()
         }
@@ -188,6 +195,7 @@ class PlayerControlOverlay @JvmOverloads constructor(
 
     fun setVoiceVisible(visible: Boolean) {
         btnVoice.visibility = if (visible) View.VISIBLE else View.GONE
+        btnVoiceMute.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
     fun setMicOn(on: Boolean) {
@@ -195,6 +203,17 @@ class PlayerControlOverlay @JvmOverloads constructor(
         btnVoice.contentDescription = if (on) "关闭麦克风" else "打开麦克风"
         btnVoice.imageTintList = ColorStateList.valueOf(
             context.getColor(if (on) R.color.brand_light else R.color.text_secondary)
+        )
+    }
+
+    /** 静音只作用于本机播放，不通知对方，也不退出语音房。 */
+    fun setRemoteMuted(muted: Boolean) {
+        btnVoiceMute.setImageResource(
+            if (muted) R.drawable.ic_volume_off else R.drawable.ic_volume_up
+        )
+        btnVoiceMute.contentDescription = if (muted) "恢复对方语音" else "静音对方语音"
+        btnVoiceMute.imageTintList = ColorStateList.valueOf(
+            context.getColor(if (muted) R.color.brand_light else R.color.text_secondary)
         )
     }
 

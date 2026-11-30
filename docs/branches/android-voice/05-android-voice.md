@@ -6,9 +6,9 @@
 
 | 状态 | 触发 | 视频 | 麦克风 | 语音连接 | 同步行为 |
 |---|---|---|---|---|---|
-| `NORMAL` | 默认 | 正常 | 耳机满足时开 | 连接 | 现有 `hello` / `sync` |
+| `NORMAL` | 默认 | 正常 | 随时可开（耳机/外放均可） | 连接 | 现有 `hello` / `sync` |
 | `BACKGROUND_LOCAL_PAUSE` | `onStop` | 本地暂停，不广播 | 关闭 | 断开 | 停发心跳位置，不发 `pause` |
-| `FOREGROUND_PENDING_ALIGN` | `onStart` / `onResume` | 保持本机暂停 | 耳机满足时恢复 | 重连 | 忽略 `sync` 的自动 seek/play；手动 seek 后回 `NORMAL` |
+| `FOREGROUND_PENDING_ALIGN` | `onStart` / `onResume` | 保持本机暂停 | 回 `NORMAL` 后可开 | 重连 | 忽略 `sync` 的自动 seek/play；手动 seek 后回 `NORMAL` |
 
 语音模式由 `hello` 是否同时含 `voiceUrl` 与 `voiceToken` 判定；未配置语音时保持上游现有生命周期与同步行为。
 
@@ -21,12 +21,22 @@
 - 进程被系统回收时，保存服务器、房间码、昵称；回前台重新 `join` 获取新 token。
 - 分屏失去焦点只关麦，保持视频和远端音频；不要仅凭 `onPause` 判断已经切到后台。
 
-## 耳机与权限
+## 耳机、外放与权限
 
 - 用 `AudioManager` 输出设备和 `AudioDeviceCallback` 判断有线/蓝牙/USB 耳机；扬声器和听筒不算耳机。
-- 拔耳机立即关麦；无耳机、权限被拒或麦克风被占用时只禁用发言并提示原因，仍可收听。
+- 语音不再要求戴耳机：`LiveKit` 的 `AudioSwitch` 默认按「蓝牙 → 有线 → 外放 → 听筒」选设备，未接耳机时直接走外放；回声消除由 WebRTC 音频处理链路承担。
+- 插拔耳机只在界面提示「已切换到耳机 / 外放」，**不中断语音、不重连**；需要安静时用「静音对方」按钮，而不是靠拔耳机。
+- 耳机提示只用于降级说明：外放时如果对方反馈回声，建议戴耳机或把音量调低。
+- 权限被拒或麦克风被其他应用占用时，仍可收听，播放同步不受影响。
 - Manifest 只加 `RECORD_AUDIO`；若 SDK 明确要求再加 `MODIFY_AUDIO_SETTINGS`。第一版不做前台 Service，不加 `POST_NOTIFICATIONS` / `FOREGROUND_SERVICE_MICROPHONE`。
 - T3 先固定 LiveKit Android SDK 版本，用最小连接/发布/订阅代码验证 minSdk 24 / SDK 34 / Gradle 8.7 / JDK 17 可构建，再改播放 UI。
+
+## 静音对方语音（本机）
+
+- 控制层新增独立按钮：麦克风键管「我说的话」，喇叭键管「我听不听对方」。
+- 实现为 `RemoteAudioTrack.setVolume(0.0)`（恢复为 `1.0`），只改本机播放增益：不取消订阅、不退房、不向对方或服务器发送任何消息。
+- 新订阅、重连、耳机切换后都会重新套用当前静音状态，避免恢复连接时声音突然外放。
+- 静音状态在本次房间会话内保持；退房或重进房间时复位为「不静音」。
 
 ## 本地暂停与主动暂停
 

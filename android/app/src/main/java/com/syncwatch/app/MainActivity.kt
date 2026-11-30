@@ -131,7 +131,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private var voiceUrl = ""
     private var voiceToken = ""
     private var hadHeadsetOutput = false
-    private var voicePausedForHeadset = false
+    private var voiceMuted = false
 
     private var fileUri: Uri? = null
     private var fileName = ""
@@ -194,7 +194,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            if (hasHeadsetOutput()) setMicEnabled(true) else showNotice("请先连接耳机再开麦，避免回声")
+            setMicEnabled(true)
         } else {
             showNotice("未授予麦克风权限，只能收听语音")
         }
@@ -225,7 +225,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
             voiceConnecting = false
             voiceActive = true
             updateMicUi()
-            showNotice("语音已连接，戴耳机后可开麦")
+            showNotice(if (hasHeadsetOutput()) "语音已连接" else "语音已连接（外放，已开回声消除）")
         }
 
         override fun onVoiceReconnecting() {
@@ -847,10 +847,11 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
 
     private fun connectVoice() {
         if (!voiceEnabled || voiceConnecting || voiceActive) return
-        if (voicePausedForHeadset) return
         if (voiceLifecycle == VoiceLifecycle.BACKGROUND_LOCAL_PAUSE) return
         voiceConnecting = true
         val client = voiceClient ?: VoiceClient(this).also { voiceClient = it }
+        // 重连后沿用本机静音状态，避免恢复连接时对方声音突然外放。
+        client.setRemoteAudioMuted(voiceMuted)
         client.connect(voiceUrl, voiceToken, voiceListener)
     }
 
@@ -869,10 +870,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
             showNotice("先回到前台并对齐进度，再开麦")
             return
         }
-        if (!hasHeadsetOutput()) {
-            showNotice("请先连接耳机再开麦，避免回声")
-            return
-        }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -883,7 +880,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     }
 
     private fun setMicEnabled(enabled: Boolean) {
-        if (enabled && (!voiceActive || !hasHeadsetOutput())) {
+        if (enabled && !voiceActive) {
             updateMicUi()
             return
         }
@@ -895,14 +892,28 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         }
         client.setMicrophoneEnabled(enabled) { ok, error ->
             micOn = ok && enabled
-            if (!ok) showNotice("麦克风不可用：${error ?: "未知错误"}")
+            if (!ok) {
+                showNotice("麦克风不可用：${error ?: "未知错误"}")
+            } else if (enabled && !hasHeadsetOutput()) {
+                // 外放通话依赖 LiveKit/WebRTC 的回声消除；提醒用户必要时戴耳机。
+                showNotice("麦克风已开（外放，若对方听到回声请戴耳机）")
+            }
             updateMicUi()
         }
+    }
+
+    private fun toggleVoiceMute() {
+        if (!voiceEnabled) return
+        voiceMuted = !voiceMuted
+        voiceClient?.setRemoteAudioMuted(voiceMuted)
+        updateMicUi()
+        showNotice(if (voiceMuted) "已静音对方语音" else "已恢复对方语音")
     }
 
     private fun updateMicUi() {
         playerControl.setVoiceVisible(voiceEnabled)
         playerControl.setMicOn(micOn)
+        playerControl.setRemoteMuted(voiceMuted)
     }
 
     private fun hasHeadsetOutput(): Boolean = try {
@@ -914,25 +925,11 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
 
     private fun handleAudioDevicesChanged() {
         val hasHeadset = hasHeadsetOutput()
-        if (hadHeadsetOutput && !hasHeadset) {
-            // 耳机被拔掉：外放会把远端声音直接喷到扬声器，且容易回声。
-            // 只关麦不够，整条语音先停掉，等耳机回来再重连。
-            if (micOn) setMicEnabled(false)
-            voicePausedForHeadset = true
-            if (voiceActive || voiceConnecting) {
-                voiceActive = false
-                voiceConnecting = false
-                micOn = false
-                voiceClient?.disconnect()
-                updateMicUi()
-                showNotice("耳机已断开，已暂停语音")
-            }
-        } else if (!hadHeadsetOutput && hasHeadset && voicePausedForHeadset) {
-            voicePausedForHeadset = false
-            connectVoice()
-            showNotice("耳机已连接，语音恢复中…")
-        }
+        if (hasHeadset == hadHeadsetOutput) return
         hadHeadsetOutput = hasHeadset
+        if (!voiceActive && !voiceConnecting) return
+        // LiveKit 的 AudioSwitch 会自己切到耳机/外放，这里只提示，不中断通话。
+        showNotice(if (hasHeadset) "已切换到耳机" else "已切换到外放，继续通话")
     }
 
     private fun disableMicOnFocusLoss() {
@@ -972,18 +969,20 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     }
 
     private fun resetVoiceState() {
+        voiceClient?.setRemoteAudioMuted(false)
         voiceClient?.disconnect()
         voiceClient = null
         voiceEnabled = false
         voiceActive = false
         voiceConnecting = false
         micOn = false
+        voiceMuted = false
         voiceLifecycle = VoiceLifecycle.NONE
         voiceUrl = ""
         voiceToken = ""
-        voicePausedForHeadset = false
         playerControl.setVoiceVisible(false)
         playerControl.setMicOn(false)
+        playerControl.setRemoteMuted(false)
     }
 
     // ======================== 控制层回调 ========================
@@ -1059,6 +1058,10 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
 
     override fun onToggleVoiceMic() {
         toggleVoiceMic()
+    }
+
+    override fun onToggleVoiceMute() {
+        toggleVoiceMute()
     }
 
     // ======================== 画面手势回调 ========================

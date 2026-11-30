@@ -11,12 +11,18 @@ android {
         applicationId "com.syncwatch.app"
         minSdk 24
         targetSdk 34
-        versionCode 7
-        versionName "0.5.2-ui"
+        versionCode 8
+        versionName "0.6.0"
 
         // 默认服务器地址：写在 local.properties 的 syncwatch.server（该文件不入库）
         // 这样换服务器不用改代码，也不会把私人地址提交到仓库
         buildConfigField "String", "DEFAULT_SERVER", "\"${readDefaultServer()}\""
+
+        // LiveKit 的 WebRTC 原生库每个 ABI 都有 10 MB 以上，四套全打会到 60 MB。
+        // 发布包只保留真机 ABI（arm64 + armv7）；模拟器调试时在本地临时放开 x86_64。
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
     }
 
     buildFeatures {

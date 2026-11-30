@@ -8,6 +8,7 @@ import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
 import io.livekit.android.room.track.AudioTrack
+import io.livekit.android.room.track.RemoteAudioTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,10 @@ class VoiceClient(context: Context) {
     private var room: Room? = null
     private var listener: Listener? = null
 
+    // 本机静音：只把远端音轨的本地播放增益压到 0，不取消订阅、不通知对方。
+    @Volatile
+    private var remoteAudioMuted = false
+
     fun connect(url: String, token: String, listener: Listener) {
         disconnect()
         this.listener = listener
@@ -64,8 +69,10 @@ class VoiceClient(context: Context) {
                         listener.onVoiceDisconnected(event.reason.toString())
                     }
                     is RoomEvent.TrackSubscribed -> if (event.track is AudioTrack) {
+                        // 订阅/重连后新到的音轨也要跟随当前静音状态。
+                        (event.track as? RemoteAudioTrack)?.setVolume(remoteGain())
                         val name = event.participant.name ?: event.participant.identity?.value ?: "对方"
-                        Log.i(TAG, "remote audio subscribed from $name")
+                        Log.i(TAG, "remote audio subscribed from $name muted=$remoteAudioMuted")
                         listener.onRemoteAudioSubscribed(name)
                     }
                     is RoomEvent.TrackUnsubscribed -> if (event.track is AudioTrack) {
@@ -98,6 +105,27 @@ class VoiceClient(context: Context) {
             }
         }
     }
+
+    /**
+     * 本机静音对方语音：把远端音轨的本地播放增益压到 0。
+     * 不取消订阅、不退出房间，也不给对方任何提示；恢复时增益回到 1。
+     */
+    fun setRemoteAudioMuted(muted: Boolean) {
+        remoteAudioMuted = muted
+        val r = room
+        if (r == null) {
+            Log.i(TAG, "remote audio muted=$muted (no room yet, will apply on subscribe)")
+            return
+        }
+        r.remoteParticipants.values.forEach { participant ->
+            participant.audioTrackPublications.forEach { (_, track) ->
+                (track as? RemoteAudioTrack)?.setVolume(remoteGain())
+            }
+        }
+        Log.i(TAG, "remote audio muted=$muted")
+    }
+
+    private fun remoteGain(): Double = if (remoteAudioMuted) 0.0 else 1.0
 
     fun setMicrophoneEnabled(enabled: Boolean, onResult: (Boolean, String?) -> Unit = { _, _ -> }) {
         val r = room
