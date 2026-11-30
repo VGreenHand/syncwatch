@@ -388,7 +388,7 @@ current = position + (now - anchor) * rate      // 仅在 playing 时累加
 | 图形版 exe | `gui\build.bat`（= `wails build -platform windows/amd64`） | **仅本地** |
 | 图形版 zip | `gui\打包.bat` → `dist\一起看-windows-v0.5.1.zip` | 本地构建；公开版手动附到 Release |
 | 控制台版 zip | `windows\build.bat` + `windows\打包.bat` | 本地 / CI |
-| Android APK | `android\build-apk.bat` → `dist\一起看-android-v0.5.2-ui.apk` | 本地 / CI |
+| Android APK | `android\build-apk.bat` → `dist\一起看-android-v0.6.0.apk` | 本地 / CI |
 | 线上部署 | `server\deploy.sh`（rsync + docker compose） | 仅本地 |
 
 **打 tag 自动发布**：推 `v0.5.1` 这类 tag 后，GitHub Actions 编译服务端（amd64 / arm64）、控制台版 Windows 包、Android APK，并在 Releases 页面建版本。**图形版不在 CI 范围内**（workflow 里没有 Node + Wails 步骤），维护者本地打包成 `syncwatch-windows-gui-<版本>.zip` 后手动附上去——这份包不含 `server.txt`。
