@@ -6,9 +6,10 @@
 
 | 状态 | 触发 | 视频 | 麦克风 | 语音连接 | 同步行为 |
 |---|---|---|---|---|---|
-| `NORMAL` | 默认 | 正常 | 耳机满足时开 | 连接 | 现有 `hello` / `sync` |
+| `NORMAL` | 默认 | 正常 | 默认关；用户可开 | 连接 | 现有 `hello` / `sync` |
 | `BACKGROUND_LOCAL_PAUSE` | `onStop` | 本地暂停，不广播 | 关闭 | 断开 | 停发心跳位置，不发 `pause` |
-| `FOREGROUND_PENDING_ALIGN` | `onStart` / `onResume` | 保持本机暂停 | 耳机满足时恢复 | 重连 | 忽略 `sync` 的自动 seek/play；手动 seek 后回 `NORMAL` |
+
+`onStart` 回到 `NORMAL` 时先应用最近快照，再重连语音；对齐失败（本地尚未就绪或目标超出片长）保持暂停并提示，不进入单独状态。
 
 语音模式由 `hello` 是否同时含 `voiceUrl` 与 `voiceToken` 判定；未配置语音时保持上游现有生命周期与同步行为。
 
@@ -24,7 +25,8 @@
 ## 耳机与权限
 
 - 用 `AudioManager` 输出设备和 `AudioDeviceCallback` 判断有线/蓝牙/USB 耳机；扬声器和听筒不算耳机。
-- 拔耳机立即关麦；无耳机、权限被拒或麦克风被占用时只禁用发言并提示原因，仍可收听。
+- 耳机只用于提示效果，不是开麦前提；拔耳机时关闭当前麦克风并提示外放风险，但不切断语音或远端音频。
+- 无耳机也可主动开麦；权限被拒或麦克风被占用时只禁用发言并提示原因，仍可收听。
 - Manifest 只加 `RECORD_AUDIO`；若 SDK 明确要求再加 `MODIFY_AUDIO_SETTINGS`。第一版不做前台 Service，不加 `POST_NOTIFICATIONS` / `FOREGROUND_SERVICE_MICROPHONE`。
 - T3 先固定 LiveKit Android SDK 版本，用最小连接/发布/订阅代码验证 minSdk 24 / SDK 34 / Gradle 8.7 / JDK 17 可构建，再改播放 UI。
 
@@ -32,14 +34,22 @@
 
 - 用户点暂停：仍发送 `pause`，全房间暂停；现有协议语义不变。
 - 切后台自动暂停：只暂停本机，保留 SyncWatch 信令连接，不发送 `pause`；显式抑制 `onLocalPause` 广播；可发一次 `memberState=paused`，随后停发心跳位置。
-- 回前台不自动 seek；保持本机暂停并重连语音，用户商量后手动 seek；现有 `seek` 会同步全房间。
-- 待对齐期间收到 `sync` 只更新房间目标与成员状态，不自动 seek/play；禁用直接播放，手动 seek 后恢复心跳和播放按钮。
-- 不自动追赶，避免把全房间拉回旧进度。
+- 回前台按服务器房间锚点自动对齐；房间为 `playing` 时播放，房间为 `paused` 时保持暂停；现有 `seek` 语义不变。
+- 后台期间收到 `sync` 只更新房间目标，不自动 seek/play；回前台应用最近快照，后续 `hello` / `sync` 继续校正。
+- 所有参与者都在后台不暂停房间；只有明确 `pause` 才冻结房间时钟。
+- 自动对齐只在同一活动会话内生效；进程被杀后需用户重新打开影片并加入房间。
+- 文件名不同不阻止对齐；播放器未就绪或目标位置超出本地影片长度时保持暂停并提示确认。
 
 ## 音频焦点
 
 - 影片播放和语音都受 Android 音频焦点约束；另一个 App 播放媒体时，系统可能压低或暂停其中一个。
 - T3 请求音频焦点并处理丢失/恢复；T4 记录分屏与音频焦点冲突的真机结果。
+
+## 回声消除边界
+
+- LiveKit v2.30.0 在 Android 10+（API 29+）启用硬件 AEC/噪声抑制，采集源为 `VOICE_COMMUNICATION`；低于 API 29 时同一 builder 关闭硬件处理，改由 WebRTC 软件处理（据 SDK 源码推断，未单独实测）。
+- 参考信号只覆盖语音输出；影片音轨由 ExoPlayer 独立播放，不在 AEC 参考内，外放时对方仍可能听到影片声。这是「建议戴耳机」而非强制的原因，本轮不合并播放器的音频通路。
+- 语音连接、开麦和耳机插拔会记录 `mode`、`speakerphoneOn`、`communicationDevice` 与实际输出设备列表，用于排查厂商路由问题（如鸿蒙识别到耳机但仍外放）。
 
 ## 后续后台语音
 

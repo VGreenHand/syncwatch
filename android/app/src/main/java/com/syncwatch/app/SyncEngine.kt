@@ -28,6 +28,7 @@ class SyncEngine(
         fun currentRate(): Float
         fun isPlaying(): Boolean
         fun isBuffering(): Boolean
+        fun durationSec(): Double
     }
 
     interface Listener {
@@ -74,8 +75,18 @@ class SyncEngine(
     private var closed = false
     private var heartbeatCount = 0
 
-    // 语音模式下切后台/待对齐时暂停应用远端状态与位置心跳，避免本地暂停被广播或自动追赶。
+    // 语音模式下切后台时暂停应用远端状态与位置心跳，避免本地暂停被广播或自动追赶。
     @Volatile private var syncSuspended = false
+
+    // 最近一次服务器快照。后台期间只缓存、不应用，回前台后据此自动对齐。
+    // position 已是服务端快照时刻的进度，所以只叠加“收到快照后经过的时间”；
+    // 不拿设备时钟去减服务端的 anchorMs，避免两端时钟有偏差时算错位置。
+    private var snapshotState: String = "paused"
+    private var snapshotPosition: Double = 0.0
+    private var snapshotAtMs: Long = 0L
+    private var snapshotRate: Float = 1f
+    // 播放器尚未就绪（拿不到时长）时记下待对齐，READY 后再补一次。
+    private var alignPending = false
 
     // 本地操作抑制窗口（应用远端指令时不回发）
     @Volatile private var suppressUntil = 0L
@@ -172,11 +183,10 @@ class SyncEngine(
                 val state = m.optString("state", "paused")
                 val pos = m.optDouble("position", 0.0)
                 val rate = m.optDouble("rate", 1.0).toFloat()
-                roomState = state
+                // 服务端 omitempty 会省掉值为 0 的 position，客户端读到的是 NaN。
+                rememberSnapshot(state, sanitizeSnapshotPos(pos), rate)
                 if (!syncSuspended) {
-                    suppress(600)
-                    player.seekTo(pos)
-                    if (state == "playing") player.play(pos, rate) else player.pause(pos)
+                    applySnapshot(state, currentSnapshotPos(), rate)
                 }
                 val voiceUrl = m.optString("voiceUrl")
                 val voiceToken = m.optString("voiceToken")
@@ -195,12 +205,13 @@ class SyncEngine(
                 )
                 val operator = m.optString("operator")
                 val state = m.optString("state")
+                val rate = m.optDouble("rate", 1.0).toFloat()
+                var pos = m.optDouble("position", 0.0)
                 if (syncSuspended) {
+                    rememberSnapshot(state, sanitizeSnapshotPos(pos), rate)
                     roomState = state
                     return
                 }
-                var pos = m.optDouble("position", 0.0)
-                val rate = m.optDouble("rate", 1.0).toFloat()
                 val stateChanged = roomState != state
                 val local = player.currentPos()
                 // 位置防护：0 或非法值只在"本来就在片头"时才相信。
@@ -208,6 +219,7 @@ class SyncEngine(
                 if (pos.isNaN() || pos < 0 || (pos <= 0.05 && local > 5.0)) {
                     pos = local
                 }
+                rememberSnapshot(state, pos, rate)
                 // 状态变化时严一点（人对播放/暂停敏感），纯位置同步时松一点（避免频繁 seek 卡顿）
                 val threshold = if (stateChanged) 0.5 else 1.0
                 val needSeek = Math.abs(local - pos) > threshold
@@ -278,6 +290,7 @@ class SyncEngine(
             "local play pos=${player.currentPos()} rate=${player.currentRate()} " +
                 "hello=${helloReceived.get()} suppress=${suppressed()} roomState=$roomState"
         )
+        alignPending = false
         if (syncSuspended) return
         if (!helloReceived.get() || suppressed()) return
         if (roomState == "playing") return
@@ -311,6 +324,7 @@ class SyncEngine(
             "playback",
             "local seek pos=$pos hello=${helloReceived.get()} suppress=${suppressed()}"
         )
+        alignPending = false
         if (!helloReceived.get() || suppressed()) return
         send(Protocol.seek(pos))
         listener.onNotice("你跳转到了 ${fmt(pos)}")
@@ -340,11 +354,91 @@ class SyncEngine(
         send(Protocol.memberState(if (buffering) "buffering" else if (player.isPlaying()) "playing" else "paused"))
     }
 
-    /** 语音模式：切后台或回前台待对齐时暂停应用远端 seek/play 与位置心跳。 */
+    /** 语音模式：切后台期间暂停应用远端 seek/play 与位置心跳。 */
     fun setSyncSuspended(suspended: Boolean) {
         Log.i(TAG, "syncSuspended=$suspended")
         diagnostics.event("playback", "sync suspended=$suspended")
         syncSuspended = suspended
+    }
+
+    /** 回前台后立即按最近快照对齐；服务器的新 hello/sync 到达后会再校正。 */
+    fun applySnapshotNow() {
+        if (!helloReceived.get()) {
+            listener.onNotice("已回到前台，连接恢复后自动对齐")
+            return
+        }
+        val pos = currentSnapshotPos()
+        diagnostics.event(
+            "playback",
+            "auto align state=$snapshotState pos=$pos rate=$snapshotRate"
+        )
+        if (applySnapshot(snapshotState, pos, snapshotRate)) {
+            listener.onNotice("已回到前台，已按房间进度对齐")
+        }
+    }
+
+    /** 播放器 READY 回调：补上因未就绪而跳过的对齐。 */
+    fun onPlayerReady() {
+        if (!alignPending || syncSuspended) return
+        alignPending = false
+        val pos = currentSnapshotPos()
+        diagnostics.event(
+            "playback",
+            "deferred align state=$snapshotState pos=$pos rate=$snapshotRate"
+        )
+        applySnapshot(snapshotState, pos, snapshotRate)
+    }
+
+    private fun rememberSnapshot(state: String, pos: Double, rate: Float) {
+        snapshotState = state
+        snapshotPosition = pos
+        snapshotRate = rate
+        snapshotAtMs = System.currentTimeMillis()
+    }
+
+    private fun sanitizeSnapshotPos(pos: Double): Double =
+        if (pos.isNaN() || pos.isInfinite() || pos < 0 || pos > 24 * 3600) 0.0 else pos
+
+    private fun currentSnapshotPos(): Double {
+        if (snapshotState != "playing" || snapshotAtMs <= 0L) return snapshotPosition
+        val elapsed = (System.currentTimeMillis() - snapshotAtMs) / 1000.0
+        return (snapshotPosition + elapsed.coerceAtLeast(0.0) * snapshotRate).coerceAtLeast(0.0)
+    }
+
+    private fun applySnapshot(state: String, pos: Double, rate: Float): Boolean {
+        // 与 sync 分支同一道防线：明显是“读不到进度”的 0，不把本机拉回片头。
+        val safePos = if (pos <= 0.05 && player.currentPos() > 5.0) player.currentPos() else pos
+        suppress(600)
+        val duration = player.durationSec()
+        if (duration <= 0) {
+            // 播放器还没就绪：只停本机，等 READY 后由 onPlayerReady 补对齐。
+            alignPending = true
+            roomState = "paused"
+            player.pause(player.currentPos())
+            diagnostics.event(
+                "playback",
+                "align deferred; player not ready state=$state pos=$safePos"
+            )
+            return false
+        }
+        if (duration > 0 && safePos > duration + 1.0) {
+            // 本机片源更短，只停本机；roomState 保持 paused，避免把暂停广播给全房间。
+            roomState = "paused"
+            player.pause(player.currentPos())
+            diagnostics.event(
+                "playback",
+                "align blocked pos=$safePos duration=$duration state=$state"
+            )
+            listener.onNotice(
+                "房间进度 ${fmt(safePos)} 超出本地影片长度 ${fmt(duration)}，已暂停；请确认双方是同一片源"
+            )
+            return false
+        }
+        alignPending = false
+        roomState = state
+        player.seekTo(safePos)
+        if (state == "playing") player.play(safePos, rate) else player.pause(safePos)
+        return true
     }
 
     /** 本地暂停时只上报一次成员状态，不广播 pause。 */

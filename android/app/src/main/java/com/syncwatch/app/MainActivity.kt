@@ -62,7 +62,7 @@ import kotlin.math.roundToLong
 class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.PlayerAdapter,
     PlayerControlOverlay.Listener, PlayerGestureController.Listener {
 
-    private enum class VoiceLifecycle { NONE, NORMAL, BACKGROUND_LOCAL_PAUSE, FOREGROUND_PENDING_ALIGN }
+    private enum class VoiceLifecycle { NONE, NORMAL, BACKGROUND_LOCAL_PAUSE }
 
     private lateinit var joinScreen: ScrollView
     private lateinit var playerScreen: View
@@ -134,7 +134,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private var voiceUrl = ""
     private var voiceToken = ""
     private var hadHeadsetOutput = false
-    private var voicePausedForHeadset = false
 
     private var fileUri: Uri? = null
     private var fileName = ""
@@ -198,7 +197,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            if (hasHeadsetOutput()) setMicEnabled(true) else showNotice("请先连接耳机再开麦，避免回声")
+            setMicEnabled(true)
         } else {
             showNotice("未授予麦克风权限，只能收听语音")
         }
@@ -229,7 +228,8 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
             voiceConnecting = false
             voiceActive = true
             updateMicUi()
-            showNotice("语音已连接，戴耳机后可开麦")
+            diagnostics.event("audio", "voice connected; ${audioRouteSummary()}")
+            showNotice("语音已连接，麦克风默认关闭")
         }
 
         override fun onVoiceReconnecting() {
@@ -663,6 +663,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
                 if (!buffering) updatePlaybackStateUi()
             }
             if (playbackState == Player.STATE_READY) {
+                engine?.onPlayerReady()
                 if (!fileInfoSent && player.duration > 0) {
                     fileInfoSent = true
                     engine?.sendFileInfo(fileName, player.duration / 1000.0)
@@ -865,6 +866,9 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     override fun isBuffering(): Boolean =
         playerInitialized && player.playbackState == Player.STATE_BUFFERING
 
+    override fun durationSec(): Double =
+        if (playerInitialized) player.duration / 1000.0 else 0.0
+
     // ======================== 语音 ========================
 
     override fun onVoiceConfig(voiceUrl: String, voiceToken: String) {
@@ -889,7 +893,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
 
     private fun connectVoice() {
         if (!voiceEnabled || voiceConnecting || voiceActive) return
-        if (voicePausedForHeadset) return
         if (voiceLifecycle == VoiceLifecycle.BACKGROUND_LOCAL_PAUSE) return
         voiceConnecting = true
         val client = voiceClient ?: VoiceClient(this, diagnostics).also { voiceClient = it }
@@ -907,13 +910,8 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
             showNotice("正在连接语音，请稍候")
             return
         }
-        if (voiceLifecycle != VoiceLifecycle.NORMAL) {
-            showNotice("先回到前台并对齐进度，再开麦")
-            return
-        }
         if (!hasHeadsetOutput()) {
-            showNotice("请先连接耳机再开麦，避免回声")
-            return
+            showNotice("当前为外放，回声效果取决于设备；建议戴耳机")
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
@@ -925,10 +923,11 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     }
 
     private fun setMicEnabled(enabled: Boolean) {
-        if (enabled && (!voiceActive || !hasHeadsetOutput())) {
+        if (enabled && !voiceActive) {
             updateMicUi()
             return
         }
+        diagnostics.event("audio", "mic requested=$enabled; ${audioRouteSummary()}")
         val client = voiceClient
         if (client == null) {
             micOn = false
@@ -954,27 +953,41 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         false
     }
 
+    /** 记录当前实际路由；厂商可能“识别到耳机”却仍从扬声器出声。 */
+    private fun audioRouteSummary(): String = try {
+        val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .joinToString(",") { "${it.type}:${it.productName}" }
+        val comm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            audioManager.communicationDevice?.let { "${it.type}:${it.productName}" } ?: "-"
+        } else {
+            "-"
+        }
+        "mode=${audioManager.mode} speaker=${audioManager.isSpeakerphoneOn} " +
+            "comm=$comm outputs=[$outputs]"
+    } catch (e: Exception) {
+        "route unavailable: ${e.message}"
+    }
+
     private fun handleAudioDevicesChanged() {
         val hasHeadset = hasHeadsetOutput()
         if (hadHeadsetOutput && !hasHeadset) {
-            // 耳机被拔掉：外放会把远端声音直接喷到扬声器，且容易回声。
-            // 只关麦不够，整条语音先停掉，等耳机回来再重连。
-            diagnostics.event("audio", "audio output removed; headset=false")
+            // 耳机被拔掉后不切断语音，只提示外放可能产生回声。
+            diagnostics.event(
+                "audio",
+                "audio output removed; headset=false; ${audioRouteSummary()}"
+            )
             if (micOn) setMicEnabled(false)
-            voicePausedForHeadset = true
             if (voiceActive || voiceConnecting) {
-                voiceActive = false
-                voiceConnecting = false
-                micOn = false
-                voiceClient?.disconnect()
-                updateMicUi()
-                showNotice("耳机已断开，已暂停语音")
+                showNotice("耳机已断开，已切换外放；回声效果取决于设备")
             }
-        } else if (!hadHeadsetOutput && hasHeadset && voicePausedForHeadset) {
-            diagnostics.event("audio", "audio output restored; headset=true")
-            voicePausedForHeadset = false
-            connectVoice()
-            showNotice("耳机已连接，语音恢复中…")
+        } else if (!hadHeadsetOutput && hasHeadset) {
+            diagnostics.event(
+                "audio",
+                "audio output restored; headset=true; ${audioRouteSummary()}"
+            )
+            if (voiceActive || voiceConnecting) {
+                showNotice("已检测到耳机输出")
+            }
         }
         hadHeadsetOutput = hasHeadset
     }
@@ -1004,22 +1017,13 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         if (playerInitialized && player.playWhenReady) player.pause()
     }
 
-    private fun enterForegroundPendingAlign() {
+    private fun enterForegroundAlign() {
         if (voiceLifecycle != VoiceLifecycle.BACKGROUND_LOCAL_PAUSE) return
-        diagnostics.event("lifecycle", "enter foreground pending align")
-        voiceLifecycle = VoiceLifecycle.FOREGROUND_PENDING_ALIGN
-        engine?.setSyncSuspended(true)
-        if (playerInitialized && player.playWhenReady) player.pause()
-        connectVoice()
-        showNotice("已回到前台，拖动进度条对齐后再继续播放")
-    }
-
-    private fun alignFromPending() {
-        if (voiceLifecycle != VoiceLifecycle.FOREGROUND_PENDING_ALIGN) return
-        diagnostics.event("lifecycle", "foreground aligned")
+        diagnostics.event("lifecycle", "enter foreground auto align")
         voiceLifecycle = VoiceLifecycle.NORMAL
         engine?.setSyncSuspended(false)
-        showNotice("已对齐，可以继续播放")
+        engine?.applySnapshotNow()
+        connectVoice()
     }
 
     private fun resetVoiceState() {
@@ -1032,7 +1036,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         voiceLifecycle = VoiceLifecycle.NONE
         voiceUrl = ""
         voiceToken = ""
-        voicePausedForHeadset = false
         playerControl.setVoiceVisible(false)
         playerControl.setMicOn(false)
     }
@@ -1045,10 +1048,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
 
     override fun onTogglePlay() {
         if (!playerInitialized) return
-        if (voiceLifecycle == VoiceLifecycle.FOREGROUND_PENDING_ALIGN) {
-            showNotice("回来后先拖动进度条对齐，再继续播放")
-            return
-        }
         if (player.playWhenReady) {
             player.pause()
         } else {
@@ -1062,7 +1061,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         if (!playerInitialized) return
         val duration = player.duration
         if (duration <= 0) return
-        alignFromPending()
         val target = (player.currentPosition + deltaSeconds * 1000L).coerceIn(0L, duration)
         player.seekTo(target)
         playerControl.updateProgress(target, duration)
@@ -1082,7 +1080,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         if (!playerInitialized) return
         val duration = player.duration
         if (duration > 0) {
-            alignFromPending()
             player.seekTo(positionMs.coerceIn(0L, duration))
             playerControl.updateProgress(positionMs, duration)
         }
@@ -1166,7 +1163,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
             playerControl.hideSeekPreview()
             return
         }
-        alignFromPending()
         player.seekTo(targetMs.coerceIn(0L, duration))
         playerControl.hideSeekPreview()
         playerControl.updateProgress(targetMs.coerceIn(0L, duration), duration)
@@ -1813,7 +1809,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         super.onStart()
         diagnostics.event("lifecycle", "onStart; multiWindow=$isInMultiWindowMode")
         if (isPlayerVisible && voiceLifecycle == VoiceLifecycle.BACKGROUND_LOCAL_PAUSE) {
-            enterForegroundPendingAlign()
+            enterForegroundAlign()
         }
     }
 
