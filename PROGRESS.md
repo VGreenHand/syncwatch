@@ -13,7 +13,7 @@
 |---|---|
 | 最后更新 | 2026-11-30 |
 | 工作线 | v0.6 Android 内置语音（`feat/android-voice`，fork 扩展） |
-| 分支 / 基线 | `feat/android-voice`（内部施工分支，已脱敏并 push 至 `fork/feat/android-voice`，HEAD `6e76ba5` 与远端一致（12.32 代码提交 `493b606`）；12.32 APK 见 [Release android-v0.6.0-autoalign.1](https://github.com/VGreenHand/syncwatch/releases/tag/android-v0.6.0-autoalign.1)）；公开 PR 分支 `pr/android-voice`（`fork/pr/android-voice`，基于 `origin/main` `4e0ba3e`，`5c81d6c`，已开 Draft PR `yangnicejin/syncwatch#1`；未含诊断日志与 12.32）〔流水 12.31–12.32〕 |
+| 分支 / 基线 | `feat/android-voice`（内部施工分支，已脱敏并 push 至 `fork/feat/android-voice`，HEAD 与远端一致（12.32 代码提交 `493b606`，其后仅有账本提交）；12.32 APK 见 [Release android-v0.6.0-autoalign.1](https://github.com/VGreenHand/syncwatch/releases/tag/android-v0.6.0-autoalign.1)）；公开 PR 分支 `pr/android-voice`（`fork/pr/android-voice`，基于 `origin/main` `4e0ba3e`，`5c81d6c`，已开 Draft PR `yangnicejin/syncwatch#1`；未含诊断日志与 12.32）〔流水 12.31–12.32〕 |
 | 状态 | fork 语音扩展先行；ADR 仍 `Proposed`（仅指上游决策未批准）；fork 实施按既有授权先行；12.1–12.15 已验收；T1 已验收（部署/公网/音频/停服通过，告警按维护者决定豁免）；T2 已验收（本地 + 隔离服务器副本证据）；T3 ✅ 已验收（单机真机通过；分屏退出房间为维护者接受的已知偏差）；T3.1 自动对齐与取消耳机门控 🔶 待验收（仅构建/单测/lint 通过）〔流水 12.32〕；T4 未完成验收：主流程在手机 + 电脑测试页通过，缺两台 Android 真机对测、延迟采样、5% 丢包、Wi-Fi→蜂窝切换与 30 分钟 soak；维护者 2026-11-13 决定直接投入使用、边用边测〔流水 12.27〕；2026-11-16 已建立干净公开分支并开 Draft PR，维护者同意先审查、未验收项不阻塞试用〔流水 12.28〕；诊断日志已完成代码与模拟器导出验证，待真机双机使用验证〔流水 12.30〕 |
 | 当前占用 | Windows 开发机 `D:\Study\Project\syncwatch` |
 | 最近刷新 | 流水 12.32（2026-11-30） |
