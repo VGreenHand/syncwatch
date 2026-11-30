@@ -13,7 +13,7 @@
 |---|---|
 | 最后更新 | 2026-11-30 |
 | 工作线 | v0.6 Android 内置语音（`feat/android-voice`，fork 扩展） |
-| 分支 / 基线 | `feat/android-voice`（内部施工分支，已脱敏并 force-push 至 `fork/feat/android-voice`，远端基线 `8f1e4bf`；12.32 改动尚未提交）；公开 PR 分支 `pr/android-voice`（`fork/pr/android-voice`，基于 `origin/main` `4e0ba3e`，`5c81d6c`，已开 Draft PR `yangnicejin/syncwatch#1`；未含诊断日志与 12.32）〔流水 12.31–12.32〕 |
+| 分支 / 基线 | `feat/android-voice`（内部施工分支，已脱敏并 push 至 `fork/feat/android-voice`，HEAD `493b606` 与远端一致；12.32 APK 见 [Release android-v0.6.0-autoalign.1](https://github.com/VGreenHand/syncwatch/releases/tag/android-v0.6.0-autoalign.1)）；公开 PR 分支 `pr/android-voice`（`fork/pr/android-voice`，基于 `origin/main` `4e0ba3e`，`5c81d6c`，已开 Draft PR `yangnicejin/syncwatch#1`；未含诊断日志与 12.32）〔流水 12.31–12.32〕 |
 | 状态 | fork 语音扩展先行；ADR 仍 `Proposed`（仅指上游决策未批准）；fork 实施按既有授权先行；12.1–12.15 已验收；T1 已验收（部署/公网/音频/停服通过，告警按维护者决定豁免）；T2 已验收（本地 + 隔离服务器副本证据）；T3 ✅ 已验收（单机真机通过；分屏退出房间为维护者接受的已知偏差）；T3.1 自动对齐与取消耳机门控 🔶 待验收（仅构建/单测/lint 通过）〔流水 12.32〕；T4 未完成验收：主流程在手机 + 电脑测试页通过，缺两台 Android 真机对测、延迟采样、5% 丢包、Wi-Fi→蜂窝切换与 30 分钟 soak；维护者 2026-11-13 决定直接投入使用、边用边测〔流水 12.27〕；2026-11-16 已建立干净公开分支并开 Draft PR，维护者同意先审查、未验收项不阻塞试用〔流水 12.28〕；诊断日志已完成代码与模拟器导出验证，待真机双机使用验证〔流水 12.30〕 |
 | 当前占用 | Windows 开发机 `D:\Study\Project\syncwatch` |
 | 最近刷新 | 流水 12.32（2026-11-30） |
@@ -538,4 +538,4 @@ docker compose version # 服务器上需要
 - 证据：`cmd /c android\build-apk.bat` → `BUILD SUCCESSFUL in 13s`，产物 `dist\一起看-android-v0.5.2-ui.apk`（63,804,855 B，SHA256 `3CBDF04B30DB9B34B4F29DBF0B7CCA94264A599E6564A1324E7B0F148E8310C8`）；`gradlew testDebugUnitTest lintDebug` → `BUILD SUCCESSFUL in 24s`；`git diff --check` 无空白错误。唯一新增警告是 `isSpeakerphoneOn` deprecation（仅用于诊断读取），既有 `systemUiVisibility` 警告与本改动无关。诊断日志已归档至 `private/logs/syncwatch-diagnostics-20261129-230745-nubiaNX799J.txt`（gitignored，SHA256 `3B854308…455A52D`）。
 - 遗留：以下均未真机验证——回前台自动对齐、房间暂停时保持暂停、外放开麦回声、拔插耳机不断语音、鸿蒙平板路由、目标超出片长的提示。kk 端日志未取得，鸿蒙「耳机正常但外放」仍只有推断：可能是鸿蒙把设备识别为耳机麦克风而媒体输出仍在扬声器，需新 APK 的 `audio` 路由日志确认。
 - 决策：自动对齐只在同一活动会话内生效；进程被杀后仍需用户重新打开影片并加入。ADR 仍为 `Proposed`，本轮未改其状态。
-- 交接：改动未提交前以本文件为准；提交与 APK 上传后，入口「分支 / 基线」会补上 commit 与下载地址。另一台机器拉取 eat/android-voice 后先读 §0，再按 §7 的 T3.1 真机验收执行。
+- 交接：已提交并推送 `493b606`；调试 APK 已上传 [Release android-v0.6.0-autoalign.1](https://github.com/VGreenHand/syncwatch/releases/tag/android-v0.6.0-autoalign.1)（`syncwatch-android-v0.6.0-autoalign.1-debug.apk`，63,804,855 B，SHA256 `3CBDF04B…8310C8`）。另一台机器拉取 `feat/android-voice` 后先读 §0，再按 §7 的 T3.1 真机验收执行。
