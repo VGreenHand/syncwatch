@@ -61,7 +61,7 @@ import kotlin.math.roundToLong
 class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.PlayerAdapter,
     PlayerControlOverlay.Listener, PlayerGestureController.Listener {
 
-    private enum class VoiceLifecycle { NONE, NORMAL, BACKGROUND_LOCAL_PAUSE, FOREGROUND_PENDING_ALIGN }
+    private enum class PlaybackLifecycle { NONE, NORMAL, BACKGROUND_LOCAL_PAUSE }
 
     private lateinit var joinScreen: ScrollView
     private lateinit var playerScreen: View
@@ -127,7 +127,9 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private var voiceActive = false
     private var voiceConnecting = false
     private var micOn = false
-    private var voiceLifecycle = VoiceLifecycle.NONE
+    private var playbackLifecycle = PlaybackLifecycle.NONE
+    private var roomConnected = false
+    private var resumeChoicePending = false
     private var voiceUrl = ""
     private var voiceToken = ""
     private var hadHeadsetOutput = false
@@ -152,6 +154,9 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private var members: List<MemberInfo> = emptyList()
     private var brightnessBeforePlayer = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
     private var brightnessCaptured = false
+
+    // 切后台时记录本机看到的位置，供回前台「复位」使用（跨进程存活）。
+    private var leftAtPosition = -1.0
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val cfg by lazy { getSharedPreferences("cfg", Context.MODE_PRIVATE) }
@@ -638,6 +643,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
                 if (!buffering) updatePlaybackStateUi()
             }
             if (playbackState == Player.STATE_READY) {
+                engine?.onPlayerReady()
                 if (!fileInfoSent && player.duration > 0) {
                     fileInfoSent = true
                     engine?.sendFileInfo(fileName, player.duration / 1000.0)
@@ -725,6 +731,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         val reconnected = hasJoinedRoom && currentRoom == room
         currentRoom = room
         hasJoinedRoom = true
+        roomConnected = true
         connectingOverlay.visibility = View.GONE
         updateRoomUi()
         setConnectionStatus("已连接", R.color.success)
@@ -749,6 +756,9 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
             showNotice("已加入房间 $room")
         }
         pendingRequestedRoom = ""
+        if (isPlayerVisible && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            refreshResumeChoice()
+        }
 
         if (debugAutoplay) {
             playerControl.postDelayed({
@@ -765,6 +775,10 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     }
 
     override fun onDisconnected() {
+        roomConnected = false
+        if (resumeChoicePending) {
+            playerControl.setResumeChoice(true, resumeChoicePosition(), false)
+        }
         setConnectionStatus("重连中", R.color.warning)
         if (!hasJoinedRoom) connectingText.text = "连接中断，正在重试…"
     }
@@ -823,6 +837,9 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     override fun isBuffering(): Boolean =
         playerInitialized && player.playbackState == Player.STATE_BUFFERING
 
+    override fun durationSec(): Double =
+        if (playerInitialized) player.duration / 1000.0 else 0.0
+
     // ======================== 语音 ========================
 
     override fun onVoiceConfig(voiceUrl: String, voiceToken: String) {
@@ -832,10 +849,10 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         this.voiceUrl = voiceUrl
         this.voiceToken = voiceToken
         if (firstConfig) {
-            voiceLifecycle = if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                VoiceLifecycle.NORMAL
+            playbackLifecycle = if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                PlaybackLifecycle.NORMAL
             } else {
-                VoiceLifecycle.BACKGROUND_LOCAL_PAUSE
+                PlaybackLifecycle.BACKGROUND_LOCAL_PAUSE
             }
             playerControl.setVoiceVisible(true)
             updateMicUi()
@@ -847,7 +864,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
 
     private fun connectVoice() {
         if (!voiceEnabled || voiceConnecting || voiceActive) return
-        if (voiceLifecycle == VoiceLifecycle.BACKGROUND_LOCAL_PAUSE) return
+        if (playbackLifecycle == PlaybackLifecycle.BACKGROUND_LOCAL_PAUSE) return
         voiceConnecting = true
         val client = voiceClient ?: VoiceClient(this).also { voiceClient = it }
         // 重连后沿用本机静音状态，避免恢复连接时对方声音突然外放。
@@ -864,10 +881,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         if (!voiceActive) {
             connectVoice()
             showNotice("正在连接语音，请稍候")
-            return
-        }
-        if (voiceLifecycle != VoiceLifecycle.NORMAL) {
-            showNotice("先回到前台并对齐进度，再开麦")
             return
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
@@ -940,32 +953,37 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     }
 
     private fun enterBackgroundLocalPause() {
-        if (voiceLifecycle == VoiceLifecycle.BACKGROUND_LOCAL_PAUSE) return
-        voiceLifecycle = VoiceLifecycle.BACKGROUND_LOCAL_PAUSE
+        if (playbackLifecycle == PlaybackLifecycle.BACKGROUND_LOCAL_PAUSE) return
+        playbackLifecycle = PlaybackLifecycle.BACKGROUND_LOCAL_PAUSE
+        // 记下切出前看到的位置：进程被杀也能在回前台时提示/复位。
+        if (playerInitialized) {
+            val pos = player.currentPosition.coerceAtLeast(0L) / 1000.0
+            leftAtPosition = pos
+            cfg.edit()
+                .putLong("leftAtPosMs", (pos * 1000).toLong())
+                .putString("leftAtRoom", currentRoom)
+                .apply()
+        }
         engine?.setSyncSuspended(true)
         engine?.notifyLocalPaused()
         micOn = false
         updateMicUi()
-        voiceClient?.disconnect()
-        voiceActive = false
-        voiceConnecting = false
+        if (voiceEnabled) {
+            voiceClient?.disconnect()
+            voiceActive = false
+            voiceConnecting = false
+        }
         if (playerInitialized && player.playWhenReady) player.pause()
     }
 
-    private fun enterForegroundPendingAlign() {
-        if (voiceLifecycle != VoiceLifecycle.BACKGROUND_LOCAL_PAUSE) return
-        voiceLifecycle = VoiceLifecycle.FOREGROUND_PENDING_ALIGN
-        engine?.setSyncSuspended(true)
-        if (playerInitialized && player.playWhenReady) player.pause()
-        connectVoice()
-        showNotice("已回到前台，拖动进度条对齐后再继续播放")
-    }
-
-    private fun alignFromPending() {
-        if (voiceLifecycle != VoiceLifecycle.FOREGROUND_PENDING_ALIGN) return
-        voiceLifecycle = VoiceLifecycle.NORMAL
+    private fun enterForegroundAlign() {
+        if (playbackLifecycle != PlaybackLifecycle.BACKGROUND_LOCAL_PAUSE) return
+        playbackLifecycle = PlaybackLifecycle.NORMAL
+        engine?.setAwaitingResumeChoice(savedResumePosition() >= 0.0)
         engine?.setSyncSuspended(false)
-        showNotice("已对齐，可以继续播放")
+        engine?.applySnapshotNow()
+        connectVoice()
+        refreshResumeChoice()
     }
 
     private fun resetVoiceState() {
@@ -977,7 +995,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         voiceConnecting = false
         micOn = false
         voiceMuted = false
-        voiceLifecycle = VoiceLifecycle.NONE
+        playbackLifecycle = PlaybackLifecycle.NONE
         voiceUrl = ""
         voiceToken = ""
         playerControl.setVoiceVisible(false)
@@ -992,11 +1010,11 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     }
 
     override fun onTogglePlay() {
-        if (!playerInitialized) return
-        if (voiceLifecycle == VoiceLifecycle.FOREGROUND_PENDING_ALIGN) {
-            showNotice("回来后先拖动进度条对齐，再继续播放")
+        if (resumeChoicePending) {
+            showNotice("请先选择复位或跟随")
             return
         }
+        if (!playerInitialized) return
         if (player.playWhenReady) {
             player.pause()
         } else {
@@ -1007,10 +1025,10 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     }
 
     override fun onSeekRelative(deltaSeconds: Int) {
+        if (resumeChoicePending) return
         if (!playerInitialized) return
         val duration = player.duration
         if (duration <= 0) return
-        alignFromPending()
         val target = (player.currentPosition + deltaSeconds * 1000L).coerceIn(0L, duration)
         player.seekTo(target)
         playerControl.updateProgress(target, duration)
@@ -1027,10 +1045,10 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     }
 
     override fun onSeekBarCommit(positionMs: Long) {
+        if (resumeChoicePending) return
         if (!playerInitialized) return
         val duration = player.duration
         if (duration > 0) {
-            alignFromPending()
             player.seekTo(positionMs.coerceIn(0L, duration))
             playerControl.updateProgress(positionMs, duration)
         }
@@ -1112,13 +1130,13 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     }
 
     override fun onSeekCommit(targetMs: Long) {
+        if (resumeChoicePending) return
         if (!playerInitialized) return
         val duration = player.duration
         if (duration <= 0) {
             playerControl.hideSeekPreview()
             return
         }
-        alignFromPending()
         player.seekTo(targetMs.coerceIn(0L, duration))
         playerControl.hideSeekPreview()
         playerControl.updateProgress(targetMs.coerceIn(0L, duration), duration)
@@ -1585,10 +1603,12 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         resetVoiceState()
         releasePlayer()
         currentRoom = ""
+        roomConnected = false
         pendingRequestedRoom = ""
         hasJoinedRoom = false
         heartbeatStarted = false
         fileInfoSent = false
+        clearResumeChoice()
         isPlayerVisible = false
         isFullscreen = false
         playerControl.setFullscreen(false)
@@ -1620,6 +1640,77 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
             cancelable = false,
             onPositive = onDismiss
         )
+    }
+
+    private fun savedResumePosition(): Double = if (leftAtPosition >= 0.0) {
+        leftAtPosition
+    } else {
+        cfg.getLong("leftAtPosMs", -1L).let { if (it < 0) -1.0 else it / 1000.0 }
+    }
+
+    private fun resumeChoicePosition(): String {
+        val saved = savedResumePosition()
+        return if (saved < 0.0) "--:--" else formatDurationSeconds(saved)
+    }
+
+    private fun refreshResumeChoice() {
+        val saved = savedResumePosition()
+        if (saved < 0.0) {
+            resumeChoicePending = false
+            engine?.setAwaitingResumeChoice(false)
+            playerControl.setResumeChoice(false)
+            return
+        }
+        val savedRoom = cfg.getString("leftAtRoom", "").orEmpty()
+        if (roomConnected && savedRoom.isNotBlank() && currentRoom.isNotBlank() && savedRoom != currentRoom) {
+            clearResumeChoice()
+            engine?.applySnapshotNow()
+            showNotice("房间已变化，未使用上次的切出位置")
+            return
+        }
+        val needsChoice = if (roomConnected) engine?.needsResumeChoice(saved) else null
+        if (needsChoice == false) {
+            clearResumeChoice()
+            engine?.applySnapshotNow()
+            showNotice("房间仍暂停在切出位置，按播放继续")
+            return
+        }
+        resumeChoicePending = true
+        engine?.setAwaitingResumeChoice(true)
+        if (playerControl.isLocked()) setLocked(false)
+        playerControl.setResumeChoice(true, formatDurationSeconds(saved), roomConnected && needsChoice != null)
+    }
+
+    private fun clearResumeChoice() {
+        resumeChoicePending = false
+        leftAtPosition = -1.0
+        engine?.setAwaitingResumeChoice(false)
+        cfg.edit().remove("leftAtPosMs").remove("leftAtRoom").apply()
+        playerControl.setResumeChoice(false)
+    }
+
+    private fun selectResumeChoice(resetRoom: Boolean) {
+        if (!resumeChoicePending) return
+        val saved = savedResumePosition()
+        if (saved < 0.0) {
+            clearResumeChoice()
+            return
+        }
+        if (!roomConnected || engine?.needsResumeChoice(saved) == null) {
+            showNotice("房间连接恢复后才能选择")
+            refreshResumeChoice()
+            return
+        }
+        if (resetRoom) engine?.resetRoomTo(saved) else engine?.followRoomNow()
+        clearResumeChoice()
+    }
+
+    override fun onResumeReset() {
+        selectResumeChoice(resetRoom = true)
+    }
+
+    override fun onResumeFollow() {
+        selectResumeChoice(resetRoom = false)
     }
 
     private fun showSyncDialog(
@@ -1723,8 +1814,8 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
 
     override fun onStart() {
         super.onStart()
-        if (isPlayerVisible && voiceLifecycle == VoiceLifecycle.BACKGROUND_LOCAL_PAUSE) {
-            enterForegroundPendingAlign()
+        if (isPlayerVisible && playbackLifecycle == PlaybackLifecycle.BACKGROUND_LOCAL_PAUSE) {
+            enterForegroundAlign()
         }
     }
 
@@ -1743,11 +1834,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     override fun onStop() {
         super.onStop()
         if (!isPlayerVisible) return
-        if (voiceEnabled) {
-            enterBackgroundLocalPause()
-        } else if (playerInitialized && player.playWhenReady) {
-            player.pause()
-        }
+        enterBackgroundLocalPause()
     }
 
     override fun onDestroy() {
