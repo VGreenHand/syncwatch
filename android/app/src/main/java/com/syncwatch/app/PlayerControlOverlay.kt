@@ -42,6 +42,8 @@ class PlayerControlOverlay @JvmOverloads constructor(
         fun onSpeed()
         fun onToggleVoiceMic()
         fun onToggleVoiceMute()
+        fun onResumeReset()
+        fun onResumeFollow()
     }
 
     var listener: Listener? = null
@@ -64,6 +66,10 @@ class PlayerControlOverlay @JvmOverloads constructor(
     private val seekBar: SeekBar
     private val currentTime: TextView
     private val totalTime: TextView
+    private val resumeChoiceBar: View
+    private val resumeChoiceHint: TextView
+    private val btnResumeReset: TextView
+    private val btnResumeFollow: TextView
     private val seekPreviewCard: View
     private val previewTargetTime: TextView
     private val previewDelta: TextView
@@ -82,6 +88,7 @@ class PlayerControlOverlay @JvmOverloads constructor(
     private var isFullscreen = false
     private var isLocked = false
     private var isPanelOpen = false
+    private var resumeChoiceVisible = false
     private var speed = 1.0f
 
     init {
@@ -105,6 +112,10 @@ class PlayerControlOverlay @JvmOverloads constructor(
         seekBar = findViewById(R.id.playerSeekBar)
         currentTime = findViewById(R.id.currentTime)
         totalTime = findViewById(R.id.totalTime)
+        resumeChoiceBar = findViewById(R.id.resumeChoiceBar)
+        resumeChoiceHint = findViewById(R.id.resumeChoiceHint)
+        btnResumeReset = findViewById(R.id.btnResumeReset)
+        btnResumeFollow = findViewById(R.id.btnResumeFollow)
         seekPreviewCard = findViewById(R.id.seekPreviewCard)
         previewTargetTime = findViewById(R.id.previewTargetTime)
         previewDelta = findViewById(R.id.previewDelta)
@@ -151,6 +162,8 @@ class PlayerControlOverlay @JvmOverloads constructor(
             revealControls()
             listener?.onToggleVoiceMute()
         }
+        btnResumeReset.setOnClickListener { listener?.onResumeReset() }
+        btnResumeFollow.setOnClickListener { listener?.onResumeFollow() }
         roomBadge.setOnClickListener {
             listener?.onCopyRoom()
         }
@@ -217,6 +230,27 @@ class PlayerControlOverlay @JvmOverloads constructor(
         )
     }
 
+    fun setResumeChoice(visible: Boolean, position: String = "", enabled: Boolean = true) {
+        resumeChoiceVisible = visible
+        resumeChoiceBar.visibility = if (visible) VISIBLE else GONE
+        resumeChoiceHint.text = if (enabled) {
+            "切出前：$position · 回前台不会自动播放"
+        } else {
+            "切出前：$position · 正在连接房间"
+        }
+        btnResumeReset.text = "复位到 $position"
+        btnResumeReset.isEnabled = enabled
+        btnResumeFollow.isEnabled = enabled
+        btnPlayPause.isEnabled = !visible
+        seekBar.isEnabled = !visible && durationMs > 0L
+        if (visible) {
+            cancelAutoHide()
+            revealControls()
+        } else {
+            scheduleAutoHide()
+        }
+    }
+
     fun setSpeed(rate: Float) {
         speed = rate
         btnSpeed.text = when {
@@ -247,7 +281,7 @@ class PlayerControlOverlay @JvmOverloads constructor(
         }
         if (!isScrubbing) {
             currentTime.text = formatTime(positionMs.coerceAtLeast(0L))
-            seekBar.isEnabled = durationMs > 0
+            seekBar.isEnabled = !resumeChoiceVisible && durationMs > 0
             if (durationMs > 0) {
                 seekBar.progress = ((positionMs.toDouble() / durationMs) * 1000)
                     .roundToInt()
@@ -327,7 +361,7 @@ class PlayerControlOverlay @JvmOverloads constructor(
     }
 
     fun hideControls() {
-        if (isLocked || isScrubbing || isPanelOpen) return
+        if (isLocked || isScrubbing || isPanelOpen || resumeChoiceVisible) return
         if (!isPlaying || isBuffering) return
         if (!controlsVisible()) return
         hideHandler.removeCallbacks(hideControlsRunnable)
@@ -345,7 +379,7 @@ class PlayerControlOverlay @JvmOverloads constructor(
 
     private fun scheduleAutoHide() {
         hideHandler.removeCallbacks(hideControlsRunnable)
-        if (isPlaying && !isBuffering && !isScrubbing && !isPanelOpen && !isLocked) {
+        if (isPlaying && !isBuffering && !isScrubbing && !isPanelOpen && !isLocked && !resumeChoiceVisible) {
             hideHandler.postDelayed(hideControlsRunnable, AUTO_HIDE_MS)
         }
     }

@@ -9,6 +9,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 /**
  * 同步引擎：WebSocket 信令 <-> ExoPlayer 桥接
@@ -73,8 +74,9 @@ class SyncEngine(
     private var reconnectAttempts = 0
     private var closed = false
 
-    // 语音模式下切后台时暂停应用远端状态与位置心跳，避免本地暂停被广播。
+    // 切后台时暂停应用远端状态与位置心跳，避免本地暂停被广播。
     @Volatile private var syncSuspended = false
+    @Volatile private var awaitingResumeChoice = false
 
     // 最近一次服务器快照。后台期间只缓存、不应用，回前台后据此自动对齐。
     // position 已是服务端快照时刻的进度，所以只叠加“收到快照后经过的时间”；
@@ -173,12 +175,15 @@ class SyncEngine(
                 val rate = m.optDouble("rate", 1.0).toFloat()
                 // 服务端 omitempty 会省掉值为 0 的 position，客户端读到的是 NaN。
                 rememberSnapshot(state, sanitizeSnapshotPos(pos), rate)
-                if (!syncSuspended) {
+                if (!syncSuspended && !awaitingResumeChoice) {
                     val target = currentSnapshotPos()
                     if (applySnapshot(state, target, rate)) {
                         // 入房不自动起播，先告诉用户当前对齐到了哪里。
                         listener.onNotice("已对齐到房间进度 ${fmt(target)}，按播放开始")
                     }
+                } else if (awaitingResumeChoice) {
+                    roomState = state
+                    pendingStart = state == "playing"
                 }
                 val voiceUrl = m.optString("voiceUrl")
                 val voiceToken = m.optString("voiceToken")
@@ -207,6 +212,11 @@ class SyncEngine(
                     pos = local
                 }
                 rememberSnapshot(state, pos, rate)
+                if (awaitingResumeChoice) {
+                    roomState = state
+                    pendingStart = state == "playing"
+                    return
+                }
                 // 状态变化时严一点（人对播放/暂停敏感），纯位置同步时松一点（避免频繁 seek 卡顿）
                 val threshold = if (stateChanged) 0.5 else 1.0
                 val needSeek = Math.abs(local - pos) > threshold
@@ -231,7 +241,7 @@ class SyncEngine(
                 }
             }
             "forceSeek" -> {
-                if (syncSuspended) return
+                if (syncSuspended || awaitingResumeChoice) return
                 var pos = m.optDouble("position", 0.0)
                 // 纠偏也不能盲从：明显不合理的 0 视为服务端脏数据
                 if (pos.isNaN() || pos < 0 || (pos <= 0.05 && player.currentPos() > 5.0)) {
@@ -258,9 +268,9 @@ class SyncEngine(
 
     fun onLocalPlay() {
         Log.i(TAG, "onLocalPlay hello=${helloReceived.get()} suppress=${suppressed()} roomState=$roomState")
+        if (syncSuspended || awaitingResumeChoice) return
         alignPending = false
         pendingStart = false
-        if (syncSuspended) return
         if (!helloReceived.get() || suppressed()) return
         var pos = player.currentPos()
         if (roomState == "playing") {
@@ -287,8 +297,8 @@ class SyncEngine(
 
     fun onLocalPause() {
         Log.i(TAG, "onLocalPause hello=${helloReceived.get()} suppress=${suppressed()} roomState=$roomState buffering=${player.isBuffering()}")
+        if (syncSuspended || awaitingResumeChoice) return
         pendingStart = false
-        if (syncSuspended) return
         if (!helloReceived.get() || suppressed()) return
         // 缓冲/卡顿不是暂停，别把全房间停住
         if (player.isBuffering()) return
@@ -301,6 +311,7 @@ class SyncEngine(
 
     fun onLocalSeek(pos: Double) {
         Log.i(TAG, "onLocalSeek pos=$pos hello=${helloReceived.get()} suppress=${suppressed()}")
+        if (syncSuspended || awaitingResumeChoice) return
         alignPending = false
         pendingStart = false
         if (!helloReceived.get() || suppressed()) return
@@ -315,7 +326,7 @@ class SyncEngine(
      */
     fun onLocalRateChanged(rate: Float) {
         Log.i(TAG, "onLocalRateChanged rate=$rate hello=${helloReceived.get()} roomState=$roomState")
-        if (syncSuspended) return
+        if (syncSuspended || awaitingResumeChoice) return
         if (!helloReceived.get() || suppressed()) return
         if (roomState != "playing") return
         send(Protocol.play(player.currentPos(), rate))
@@ -328,10 +339,15 @@ class SyncEngine(
         send(Protocol.memberState(if (buffering) "buffering" else if (player.isPlaying()) "playing" else "paused"))
     }
 
-    /** 语音模式：切后台期间暂停应用远端 seek/play 与位置心跳。 */
+    /** 切后台期间暂停应用远端 seek/play 与位置心跳。 */
     fun setSyncSuspended(suspended: Boolean) {
         Log.i(TAG, "syncSuspended=$suspended")
         syncSuspended = suspended
+    }
+
+    fun setAwaitingResumeChoice(awaiting: Boolean) {
+        Log.i(TAG, "awaitingResumeChoice=$awaiting")
+        awaitingResumeChoice = awaiting
     }
 
     /** 回前台后按最近快照对齐位置，但不自动播放；服务器的新 hello/sync 到达后会再校正。 */
@@ -343,8 +359,13 @@ class SyncEngine(
         val pos = currentSnapshotPos()
         diagnosticsAlign("auto align", pos)
         if (applySnapshot(snapshotState, pos, snapshotRate)) {
-            listener.onNotice("已对齐到房间进度 ${fmt(pos)}，点播放或复位后继续")
+            listener.onNotice("已对齐到房间进度 ${fmt(pos)}")
         }
+    }
+
+    fun needsResumeChoice(savedPosition: Double): Boolean? {
+        if (!helloReceived.get()) return null
+        return snapshotState == "playing" || abs(currentSnapshotPos() - savedPosition) > 1.0
     }
 
     /** 「跟随」：只把本机对齐到房间当前进度并开始播放，不发 seek，不影响对方。 */
