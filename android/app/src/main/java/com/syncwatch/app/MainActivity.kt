@@ -61,7 +61,7 @@ import kotlin.math.roundToLong
 class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.PlayerAdapter,
     PlayerControlOverlay.Listener, PlayerGestureController.Listener {
 
-    private enum class VoiceLifecycle { NONE, NORMAL, BACKGROUND_LOCAL_PAUSE, FOREGROUND_PENDING_ALIGN }
+    private enum class VoiceLifecycle { NONE, NORMAL, BACKGROUND_LOCAL_PAUSE }
 
     private lateinit var joinScreen: ScrollView
     private lateinit var playerScreen: View
@@ -638,6 +638,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
                 if (!buffering) updatePlaybackStateUi()
             }
             if (playbackState == Player.STATE_READY) {
+                engine?.onPlayerReady()
                 if (!fileInfoSent && player.duration > 0) {
                     fileInfoSent = true
                     engine?.sendFileInfo(fileName, player.duration / 1000.0)
@@ -823,6 +824,9 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     override fun isBuffering(): Boolean =
         playerInitialized && player.playbackState == Player.STATE_BUFFERING
 
+    override fun durationSec(): Double =
+        if (playerInitialized) player.duration / 1000.0 else 0.0
+
     // ======================== 语音 ========================
 
     override fun onVoiceConfig(voiceUrl: String, voiceToken: String) {
@@ -864,10 +868,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         if (!voiceActive) {
             connectVoice()
             showNotice("正在连接语音，请稍候")
-            return
-        }
-        if (voiceLifecycle != VoiceLifecycle.NORMAL) {
-            showNotice("先回到前台并对齐进度，再开麦")
             return
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
@@ -952,20 +952,12 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         if (playerInitialized && player.playWhenReady) player.pause()
     }
 
-    private fun enterForegroundPendingAlign() {
+    private fun enterForegroundAlign() {
         if (voiceLifecycle != VoiceLifecycle.BACKGROUND_LOCAL_PAUSE) return
-        voiceLifecycle = VoiceLifecycle.FOREGROUND_PENDING_ALIGN
-        engine?.setSyncSuspended(true)
-        if (playerInitialized && player.playWhenReady) player.pause()
-        connectVoice()
-        showNotice("已回到前台，拖动进度条对齐后再继续播放")
-    }
-
-    private fun alignFromPending() {
-        if (voiceLifecycle != VoiceLifecycle.FOREGROUND_PENDING_ALIGN) return
         voiceLifecycle = VoiceLifecycle.NORMAL
         engine?.setSyncSuspended(false)
-        showNotice("已对齐，可以继续播放")
+        engine?.applySnapshotNow()
+        connectVoice()
     }
 
     private fun resetVoiceState() {
@@ -993,10 +985,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
 
     override fun onTogglePlay() {
         if (!playerInitialized) return
-        if (voiceLifecycle == VoiceLifecycle.FOREGROUND_PENDING_ALIGN) {
-            showNotice("回来后先拖动进度条对齐，再继续播放")
-            return
-        }
         if (player.playWhenReady) {
             player.pause()
         } else {
@@ -1010,7 +998,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         if (!playerInitialized) return
         val duration = player.duration
         if (duration <= 0) return
-        alignFromPending()
         val target = (player.currentPosition + deltaSeconds * 1000L).coerceIn(0L, duration)
         player.seekTo(target)
         playerControl.updateProgress(target, duration)
@@ -1030,7 +1017,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         if (!playerInitialized) return
         val duration = player.duration
         if (duration > 0) {
-            alignFromPending()
             player.seekTo(positionMs.coerceIn(0L, duration))
             playerControl.updateProgress(positionMs, duration)
         }
@@ -1118,7 +1104,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
             playerControl.hideSeekPreview()
             return
         }
-        alignFromPending()
         player.seekTo(targetMs.coerceIn(0L, duration))
         playerControl.hideSeekPreview()
         playerControl.updateProgress(targetMs.coerceIn(0L, duration), duration)
@@ -1724,7 +1709,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     override fun onStart() {
         super.onStart()
         if (isPlayerVisible && voiceLifecycle == VoiceLifecycle.BACKGROUND_LOCAL_PAUSE) {
-            enterForegroundPendingAlign()
+            enterForegroundAlign()
         }
     }
 
