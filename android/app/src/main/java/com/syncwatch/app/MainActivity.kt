@@ -153,6 +153,9 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private var brightnessBeforePlayer = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
     private var brightnessCaptured = false
 
+    // 切后台时记录本机看到的位置，供回前台「复位」使用（跨进程存活）。
+    private var leftAtPosition = -1.0
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val cfg by lazy { getSharedPreferences("cfg", Context.MODE_PRIVATE) }
     private val audioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
@@ -942,6 +945,15 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private fun enterBackgroundLocalPause() {
         if (voiceLifecycle == VoiceLifecycle.BACKGROUND_LOCAL_PAUSE) return
         voiceLifecycle = VoiceLifecycle.BACKGROUND_LOCAL_PAUSE
+        // 记下切出前看到的位置：进程被杀也能在回前台时提示/复位。
+        if (playerInitialized) {
+            val pos = player.currentPosition.coerceAtLeast(0L) / 1000.0
+            leftAtPosition = pos
+            cfg.edit()
+                .putLong("leftAtPosMs", (pos * 1000).toLong())
+                .putString("leftAtRoom", currentRoom)
+                .apply()
+        }
         engine?.setSyncSuspended(true)
         engine?.notifyLocalPaused()
         micOn = false
@@ -958,6 +970,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         engine?.setSyncSuspended(false)
         engine?.applySnapshotNow()
         connectVoice()
+        promptResumeChoice()
     }
 
     private fun resetVoiceState() {
@@ -1574,6 +1587,8 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         hasJoinedRoom = false
         heartbeatStarted = false
         fileInfoSent = false
+        leftAtPosition = -1.0
+        cfg.edit().remove("leftAtPosMs").remove("leftAtRoom").apply()
         isPlayerVisible = false
         isFullscreen = false
         playerControl.setFullscreen(false)
@@ -1605,6 +1620,35 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
             cancelable = false,
             onPositive = onDismiss
         )
+    }
+
+    /** 回前台后让用户选：复位到切出点，或直接跟随房间进度。 */
+    private fun promptResumeChoice() {
+        val saved = if (leftAtPosition >= 0.0) {
+            leftAtPosition
+        } else {
+            cfg.getLong("leftAtPosMs", -1L).let { if (it < 0) -1.0 else it / 1000.0 }
+        }
+        if (saved < 0.0) return
+        val roomNow = playerInitialized && engine != null
+        showSyncDialog(
+            title = "选择从哪里继续",
+            message = "你切出时看到 ${formatDurationSeconds(saved)}。\n" +
+                "「复位」让双方一起回到这个时间点并暂停；\n" +
+                "「跟随」只把你对齐到房间当前进度，对方不受影响。",
+            positiveText = "跟随",
+            negativeText = "复位",
+            cancelable = true,
+            onNegative = {
+                engine?.resetRoomTo(saved)
+                leftAtPosition = -1.0
+            },
+            onPositive = {
+                engine?.followRoomNow()
+                leftAtPosition = -1.0
+            }
+        )
+        if (!roomNow) showNotice("正在恢复连接，对齐会在连上后生效")
     }
 
     private fun showSyncDialog(

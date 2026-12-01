@@ -85,6 +85,9 @@ class SyncEngine(
     private var snapshotRate: Float = 1f
     // 播放器尚未就绪（拿不到时长）时记下待对齐，READY 后再补一次。
     private var alignPending = false
+    // 已对齐但未起播（房间在播、本机暂停）。此时心跳上报房间推算位置，
+    // 否则停在原地的旧位置会被服务端判成漂移，触发 forceSeek 把画面自己往前跳。
+    private var pendingStart = false
 
     // 本地操作抑制窗口（应用远端指令时不回发）
     @Volatile private var suppressUntil = 0L
@@ -100,7 +103,9 @@ class SyncEngine(
                 main.postDelayed(this, HB_INTERVAL)
                 return
             }
-            send(Protocol.heartbeat(player.currentPos(), player.currentRate()))
+            // 对齐后尚未起播时，上报“房间此刻应在的位置”，避免被判成漂移后被 forceSeek 推着走。
+            val reportPos = if (pendingStart) currentSnapshotPos() else player.currentPos()
+            send(Protocol.heartbeat(reportPos, player.currentRate()))
             val st = when {
                 player.isBuffering() -> "buffering"
                 player.isPlaying() -> "playing"
@@ -169,7 +174,11 @@ class SyncEngine(
                 // 服务端 omitempty 会省掉值为 0 的 position，客户端读到的是 NaN。
                 rememberSnapshot(state, sanitizeSnapshotPos(pos), rate)
                 if (!syncSuspended) {
-                    applySnapshot(state, currentSnapshotPos(), rate)
+                    val target = currentSnapshotPos()
+                    if (applySnapshot(state, target, rate)) {
+                        // 入房不自动起播，先告诉用户当前对齐到了哪里。
+                        listener.onNotice("已对齐到房间进度 ${fmt(target)}，按播放开始")
+                    }
                 }
                 val voiceUrl = m.optString("voiceUrl")
                 val voiceToken = m.optString("voiceToken")
@@ -205,6 +214,7 @@ class SyncEngine(
                 // 滑动预览，否则用户松手时会把朋友刚调好的进度覆盖回去。
                 if (!stateChanged) listener.onRemoteSeek(pos)
                 roomState = state
+                pendingStart = false
                 suppress(400)
                 if (needSeek) player.seekTo(pos)
                 if (state == "playing") player.play(pos, rate) else player.pause(pos)
@@ -228,6 +238,7 @@ class SyncEngine(
                     return
                 }
                 listener.onRemoteSeek(pos)
+                pendingStart = false
                 suppress(400)
                 player.seekTo(pos)
                 listener.onNotice("服务器纠偏 → ${fmt(pos)}")
@@ -248,17 +259,35 @@ class SyncEngine(
     fun onLocalPlay() {
         Log.i(TAG, "onLocalPlay hello=${helloReceived.get()} suppress=${suppressed()} roomState=$roomState")
         alignPending = false
+        pendingStart = false
         if (syncSuspended) return
         if (!helloReceived.get() || suppressed()) return
-        if (roomState == "playing") return
+        var pos = player.currentPos()
+        if (roomState == "playing") {
+            val roomPos = currentSnapshotPos()
+            val duration = player.durationSec()
+            // 本机起播位置明显落后房间（对齐后停着、隔了一会儿才点播放）：
+            // 先跳到房间当前进度再上报，避免拿旧位置发 play 把对方拽回去。
+            if (duration > 0 && roomPos <= duration + 1.0 && Math.abs(roomPos - pos) > 1.0) {
+                suppress(600)
+                player.seekTo(roomPos)
+                pos = roomPos
+                send(Protocol.play(pos, player.currentRate()))
+                sendMemberState("playing")
+                listener.onNotice("已跟随房间进度 ${fmt(pos)} 继续播放")
+                return
+            }
+            return
+        }
         roomState = "playing"
-        send(Protocol.play(player.currentPos(), player.currentRate()))
+        send(Protocol.play(pos, player.currentRate()))
         sendMemberState("playing")
-        listener.onNotice("你播放了 @${fmt(player.currentPos())}")
+        listener.onNotice("你播放了 @${fmt(pos)}")
     }
 
     fun onLocalPause() {
         Log.i(TAG, "onLocalPause hello=${helloReceived.get()} suppress=${suppressed()} roomState=$roomState buffering=${player.isBuffering()}")
+        pendingStart = false
         if (syncSuspended) return
         if (!helloReceived.get() || suppressed()) return
         // 缓冲/卡顿不是暂停，别把全房间停住
@@ -273,6 +302,7 @@ class SyncEngine(
     fun onLocalSeek(pos: Double) {
         Log.i(TAG, "onLocalSeek pos=$pos hello=${helloReceived.get()} suppress=${suppressed()}")
         alignPending = false
+        pendingStart = false
         if (!helloReceived.get() || suppressed()) return
         send(Protocol.seek(pos))
         listener.onNotice("你跳转到了 ${fmt(pos)}")
@@ -304,7 +334,7 @@ class SyncEngine(
         syncSuspended = suspended
     }
 
-    /** 回前台后立即按最近快照对齐；服务器的新 hello/sync 到达后会再校正。 */
+    /** 回前台后按最近快照对齐位置，但不自动播放；服务器的新 hello/sync 到达后会再校正。 */
     fun applySnapshotNow() {
         if (!helloReceived.get()) {
             listener.onNotice("已回到前台，连接恢复后自动对齐")
@@ -313,8 +343,57 @@ class SyncEngine(
         val pos = currentSnapshotPos()
         diagnosticsAlign("auto align", pos)
         if (applySnapshot(snapshotState, pos, snapshotRate)) {
-            listener.onNotice("已回到前台，已按房间进度对齐")
+            listener.onNotice("已对齐到房间进度 ${fmt(pos)}，点播放或复位后继续")
         }
+    }
+
+    /** 「跟随」：只把本机对齐到房间当前进度并开始播放，不发 seek，不影响对方。 */
+    fun followRoomNow() {
+        if (!helloReceived.get()) {
+            listener.onNotice("连接恢复后即可跟随房间进度")
+            return
+        }
+        val pos = currentSnapshotPos()
+        diagnosticsAlign("follow", pos)
+        if (snapshotState != "playing") {
+            // 房间本身是暂停的，没有「正在播的进度」可跟，只对齐位置。
+            if (applySnapshot(snapshotState, pos, snapshotRate)) {
+                listener.onNotice("房间已暂停，已对齐到 ${fmt(pos)}，按播放开始")
+            }
+            return
+        }
+        suppress(600)
+        val duration = player.durationSec()
+        if (duration <= 0) {
+            alignPending = true
+            roomState = "paused"
+            player.pause(player.currentPos())
+            return
+        }
+        val safePos = pos.coerceIn(0.0, duration)
+        roomState = "playing"
+        pendingStart = false
+        player.seekTo(safePos)
+        player.play(safePos, snapshotRate)
+        listener.onNotice("已跟随房间进度 ${fmt(safePos)}")
+    }
+
+    /** 「复位」：房间级暂停到指定位置，双方一起回到该时间点并暂停，等用户再按播放。 */
+    fun resetRoomTo(pos: Double) {
+        if (!helloReceived.get()) {
+            listener.onNotice("连接恢复后才能复位")
+            return
+        }
+        suppress(600)
+        roomState = "paused"
+        pendingStart = false
+        val duration = player.durationSec()
+        val target = if (duration > 0) pos.coerceIn(0.0, duration) else pos
+        player.seekTo(target)
+        player.pause(target)
+        send(Protocol.pause(target))
+        sendMemberState("paused")
+        listener.onNotice("已复位到 ${fmt(target)}，可以开始播放")
     }
 
     /** 播放器 READY 回调：补上因未就绪而跳过的对齐。 */
@@ -354,6 +433,7 @@ class SyncEngine(
         if (duration <= 0) {
             // 播放器还没就绪：只停本机，等 READY 后由 onPlayerReady 补对齐。
             alignPending = true
+            pendingStart = false
             roomState = "paused"
             player.pause(player.currentPos())
             Log.i(TAG, "align deferred; player not ready state=$state pos=$safePos")
@@ -362,6 +442,7 @@ class SyncEngine(
         if (safePos > duration + 1.0) {
             // 本机片源更短，只停本机；roomState 保持 paused，避免把暂停广播给全房间。
             alignPending = false
+            pendingStart = false
             roomState = "paused"
             player.pause(player.currentPos())
             Log.i(TAG, "align blocked pos=$safePos duration=$duration state=$state")
@@ -371,9 +452,13 @@ class SyncEngine(
             return false
         }
         alignPending = false
-        roomState = state
         player.seekTo(safePos)
-        if (state == "playing") player.play(safePos, rate) else player.pause(safePos)
+        // 只对齐位置、不自动起播；房间是否在播由用户按播放键决定。
+        // roomState 保持房间真实状态，便于用户按播放时判断是否需要发 play。
+        roomState = state
+        player.pause(safePos)
+        // 房间在播而本机停着，属于“等待用户起播”，心跳按房间位置上报。
+        pendingStart = state == "playing"
         return true
     }
 
