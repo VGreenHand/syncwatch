@@ -13,9 +13,9 @@
 |---|---|
 | 最后更新 | 2026-12-01 |
 | 工作线 | v0.6 Android 自动对齐（上游已合并语音；PR #2 待审；内部账本在 `main`，功能施工用短分支） |
-| 分支 / 基线 | 开发基线 `main`（`fork/main` `5f79cc2`，含按钮改版与内部文档）；功能基线 `feat/android-autoalign`（`2aba0d7`，已 push 至 `fork/feat/android-autoalign`，对上游开 PR `yangnicejin/syncwatch#2`）；旧施工分支 `feat/android-voice`（`06823fa`）与 `pr/android-voice`（`5c81d6c`）已归档只读，PR #1 已由上游合并〔流水 12.32–12.35〕 |
+| 分支 / 基线 | 开发基线 `main`（`fork/main` `e5bcac1`：代码 `5f79cc2` + 复验流水 `e5bcac1`，含按钮改版与内部文档）；功能基线 `feat/android-autoalign`（`2aba0d7`，已 push 至 `fork/feat/android-autoalign`，对上游开 PR `yangnicejin/syncwatch#2`）；旧施工分支 `feat/android-voice`（`06823fa`）与 `pr/android-voice`（`5c81d6c`）已归档只读，PR #1 已由上游合并〔流水 12.32–12.35〕 |
 | 状态 | 上游已合并 PR #1，语音成为上游能力（v0.6.0，versionCode 8，免耳机开麦与静音对方由上游自行实现）；T1 已验收（告警按维护者决定豁免）；T2 已验收；T3 ✅ 已验收（单机真机；分屏退出房间为已知偏差）；T3.1 自动对齐与取消耳机门控 🔶 待验收（本机 `assembleDebug` / `testDebugUnitTest` / `lintDebug` 通过，真机未验证）〔流水 12.33–12.35〕；T4 未完成验收：缺两台 Android 真机对测、延迟采样、5% 丢包、Wi-Fi→蜂窝切换与 30 分钟 soak，维护者 2026-11-13 决定边用边测〔流水 12.27〕；诊断日志当前只存在于已归档的旧分支，未进上游，是否移植待定〔流水 12.30、12.33〕 |
-| 当前占用 | 2026-12-01 交接时已 push，待另一台电脑接手：拉 `main` `5f79cc2`（口径与可构建代码，含按钮改版）；接手后由新机器更新本行 |
+| 当前占用 | 2026-12-01 交接时已 push，待另一台电脑接手：拉 `main` `e5bcac1`（口径与可构建代码，含按钮改版）；接手后由新机器更新本行 |
 | 最近刷新 | 流水 12.35（2026-12-01） |
 | 下一步 | 从 `fork/feat/android-autoalign` `2aba0d7` 构建 APK 做双机真机验收：回前台固定显示「复位 / 跟随」按钮（真机首次验证这次按钮改版）、禁止自动播放、切出位置提示、等待选择期间不受远端快照影响、对齐后按播放不拽对方、外放开麦回声、拔插耳机、鸿蒙平板路由；同时等上游审 [PR #2](https://github.com/yangnicejin/syncwatch/pull/2)。旧 Release `autoalign.3`（指向 `94ebc5a`）不含这次按钮改版，不能用于验收〔流水 12.35〕 |
 | 开放决策 | 见 §9 待定表（TLS、SDK 版本、流量阈值、机型清单等；LiveKit 服务端版本与网络已定） |
