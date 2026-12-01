@@ -16,11 +16,11 @@
 | 分支 / 基线 | 开发基线 `main`（`fork/main`，按钮改版代码在 `5f79cc2`；本交接提交之后的最新 head 以远端为准）；功能基线 `feat/android-autoalign`（`2aba0d7`，已 push 至 `fork/feat/android-autoalign`，对上游开 PR `yangnicejin/syncwatch#2`）；旧施工分支 `feat/android-voice`（`06823fa`）与 `pr/android-voice`（`5c81d6c`）已归档只读，PR #1 已由上游合并〔流水 12.32–12.35〕 |
 | 状态 | 上游已合并 PR #1，语音成为上游能力（v0.6.0，versionCode 8，免耳机开麦与静音对方由上游自行实现）；T1 已验收（告警按维护者决定豁免）；T2 已验收；T3 ✅ 已验收（单机真机；分屏退出房间为已知偏差）；T3.1 自动对齐与取消耳机门控 🔶 待验收（本机 `assembleDebug` / `testDebugUnitTest` / `lintDebug` 通过，真机未验证）〔流水 12.33–12.35〕；T4 未完成验收：缺两台 Android 真机对测、延迟采样、5% 丢包、Wi-Fi→蜂窝切换与 30 分钟 soak，维护者 2026-11-13 决定边用边测〔流水 12.27〕；诊断日志当前只存在于已归档的旧分支，未进上游，是否移植待定〔流水 12.30、12.33〕 |
 | 当前占用 | 2026-12-01 交接时已 push，待另一台电脑接手：拉 `fork/main` 最新 head（口径与可构建代码，含按钮改版）；接手后由新机器更新本行 |
-| 最近刷新 | 流水 12.35（2026-12-01） |
-| 下一步 | 从 `fork/feat/android-autoalign` `2aba0d7` 构建 APK 做双机真机验收：回前台固定显示「复位 / 跟随」按钮（真机首次验证这次按钮改版）、禁止自动播放、切出位置提示、等待选择期间不受远端快照影响、对齐后按播放不拽对方、外放开麦回声、拔插耳机、鸿蒙平板路由；同时等上游审 [PR #2](https://github.com/yangnicejin/syncwatch/pull/2)。旧 Release `autoalign.3`（指向 `94ebc5a`）不含这次按钮改版，不能用于验收〔流水 12.35〕 |
+| 最近刷新 | 流水 12.36（2026-12-01） |
+| 下一步 | 从 `fork/feat/android-autoalign` `2aba0d7` 构建 APK 做双机真机验收：回前台固定显示「复位 / 跟随」按钮（真机首次验证这次按钮改版）、禁止自动播放、切出位置提示、等待选择期间不受远端快照影响、对齐后按播放不拽对方、外放开麦回声、拔插耳机、鸿蒙平板路由；同时等上游审 [PR #2](https://github.com/yangnicejin/syncwatch/pull/2)。旧 Release `autoalign.3`（指向 `94ebc5a`）不含这次按钮改版，不能用于验收。T5 上游文档已回填，待维护者复核〔流水 12.35–12.36〕 |
 | 开放决策 | 见 §9 待定表（TLS、SDK 版本、流量阈值、机型清单等；LiveKit 服务端版本与网络已定） |
-| 已验证 | 服务器已部署 `syncwatch-livekit`，镜像 `v1.13.11`，三端口监听，公网 HTTP 200，`node_ip` 生效；T1 音频验收与停服演练通过；T2 本地与服务端副本的 token 签名/TTL/权限矩阵通过；T3 单机真机（`nubia NX799J` / Android 16）语音入房、远端 440Hz、后台本地暂停无 `pause` 广播通过；T4 手动联调（手机 + 电脑测试页）双向语音可听，拔插耳机 3 次、飞行模式恢复、切出切回通过〔流水 12.18–12.27〕；2026-11-17 诊断日志模拟器导出通过〔流水 12.30〕；2026-12-01 上游已合并 PR #1（`1c180dc`）并自行收敛（免耳机开麦、静音对方、ABI 收敛、versionCode 8），上游 `main` 为 `974d635`；自动对齐 `55678d5`、按钮改版 `2aba0d7` 在本机与 `main` `5f79cc2` 上 `assembleDebug`、`testDebugUnitTest`、`lintDebug` 均通过（功能分支 `1m 30s`；`main` `35s`），`git diff --check` 干净〔流水 12.33–12.35〕 |
-| 未验证 | 两台 Android 真机对测、T4 3 轮延迟样本及 p50/p95、5% 丢包、Wi-Fi→蜂窝切换、30 分钟 soak、音频码率/成本阈值、LiveKit clock skew/jitter、UDP 7882 与 TCP 7881 实际选中路径；停服窗口内未用客户端实测播放同步；分屏检测会退出房间（维护者已接受并搁置）；Windows 控制台/GUI/Android 旧客户端未实际入房（仅源码与 `tools/ctl` 兼容验证）；签发失败路径未强制触发；本机缺 `android/keystore.properties` 与 `android/keystore/`，只能 `assembleDebug`，release 签名产物未在本机复现；Windows/GUI 与服务端构建未在本机复跑（PATH 无 Go）；诊断日志的成员抽屉导出、7 天/2 MB 清理与真机双机转发未验证〔流水 12.31〕；12.35 的「复位/跟随」按钮、切出位置提示、等待选择期间不受远端快照影响、对齐后按播放不拽对方、入房不起播、外放开麦回声、耳机拔插与鸿蒙路由均未真机验证〔流水 12.35〕 |
+| 已验证 | 服务器已部署 `syncwatch-livekit`，镜像 `v1.13.11`，三端口监听，公网 HTTP 200，`node_ip` 生效；T1 音频验收与停服演练通过；T2 本地与服务端副本的 token 签名/TTL/权限矩阵通过；T3 单机真机（`nubia NX799J` / Android 16）语音入房、远端 440Hz、后台本地暂停无 `pause` 广播通过；T4 手动联调（手机 + 电脑测试页）双向语音可听，拔插耳机 3 次、飞行模式恢复、切出切回通过〔流水 12.18–12.27〕；2026-11-17 诊断日志模拟器导出通过〔流水 12.30〕；2026-12-01 上游已合并 PR #1（`1c180dc`）并自行收敛（免耳机开麦、静音对方、ABI 收敛、versionCode 8），上游 `main` 为 `974d635`；自动对齐 `55678d5`、按钮改版 `2aba0d7` 在本机与 `main` `5f79cc2` 上 `assembleDebug`、`testDebugUnitTest`、`lintDebug` 均通过（功能分支 `1m 30s`；`main` `35s`），`git diff --check` 干净〔流水 12.33–12.35〕；本轮服务端 `go build ./...` 编译检查退出码 0；`docs/02`、`docs/05`、README 的语音与复位/跟随文档已回填，`git diff --check` 干净〔流水 12.36〕 |
+| 未验证 | 两台 Android 真机对测、T4 3 轮延迟样本及 p50/p95、5% 丢包、Wi-Fi→蜂窝切换、30 分钟 soak、音频码率/成本阈值、LiveKit clock skew/jitter、UDP 7882 与 TCP 7881 实际选中路径；停服窗口内未用客户端实测播放同步；分屏检测会退出房间（维护者已接受并搁置）；Windows 控制台/GUI/Android 旧客户端未实际入房（仅源码与 `tools/ctl` 兼容验证）；签发失败路径未强制触发；本机缺 `android/keystore.properties` 与 `android/keystore/`，只能 `assembleDebug`，release 签名产物未在本机复现；Windows/GUI 与服务端构建未在本机复跑（PATH 无 Go）；诊断日志的成员抽屉导出、7 天/2 MB 清理与真机双机转发未验证〔流水 12.31〕；12.35 的「复位/跟随」按钮、切出位置提示、等待选择期间不受远端快照影响、对齐后按播放不拽对方、入房不起播、外放开麦回声、耳机拔插与鸿蒙路由均未真机验证〔流水 12.35〕；本轮 Android `testDebugUnitTest` 因 `com.github.davidliu:audioswitch:039a35aefab7747c557242fa216c9ea11743b604` 无法解析而未完成；T5 文档只做源码核对，未做渲染/链接自动检查〔流水 12.36〕 |
 | 导航 | 本表 → ADR → `docs/02` → §7 当前任务行；历史见 §12；交接 skill 配置见 `AGENTS.md`「会话交接配置」 |
 
 ## 1. 目标
@@ -137,7 +137,7 @@ docker compose version # 服务器上需要
 | T3.1 自动对齐与外放开麦 | 🔶 待验收 | 回前台按房间锚点对齐但**不自动起播**，用户选「复位」（房间级退回切出点并暂停）或「跟随」（仅本机对齐并播放）；麦默认关，无耳机可开麦；拔耳机只关麦不断语音；目标超出片长保持暂停并提示 | 外放开麦由上游 `0f65d22` 实现；自动对齐基线 `55678d5`，播放器内选择按钮 `2aba0d7`，本机 `assembleDebug` / `testDebugUnitTest` / `lintDebug` 通过；PR #2 需重跑 CI 后确认最新提交；真机验证未做〔流水 12.32–12.35〕 |
 | T4 双机联调 | 🚧 实现中 | 按固定采样、丢包、切换与 30 分钟口径通过，并记录机型、系统、网络与原始数据 | 2026-11-13 NX799J/Android 16 + 电脑双向语音、耳机断开/恢复、飞行模式恢复、切后台返回与 seek 播放通过；第二端为电脑浏览器测试页，非第二台 Android 真机；维护者决定转线上试用，延迟/丢包/soak 暂缓；2026-11-16 干净分支已开 Draft PR，未验收项不阻塞试用〔流水 12.27–12.28〕 |
 | 诊断日志 | 🔶 待验收 | 自动记录 + 显式导出；按天写入、保留 7 天/2 MB；join 密码与 token 脱敏；首页与成员抽屉可导出并分享 | `assembleDebug testDebugUnitTest` 通过；模拟器 `f04_test` 首页导出拉起分享面板；临时 WebSocket 实测 `password=***`、`voiceTokenLen=21`；成员抽屉导出、清理上限与真机双机转发未验证〔流水 12.30–12.31〕 |
-| T5 文档 | 🚧 实现中 | 上游已合并语音，文档需从 fork 目录回填到上游 `docs/02`、`docs/05`、`README.md` | 上游合并时已更新 ADR 与部分说明；`docs/branches/android-voice/` 仍在 fork `main`，回填未做〔流水 12.33〕 |
+| T5 文档 | 🔶 待验收 | 上游已合并语音，文档需从 fork 目录回填到上游 `docs/02`、`docs/05`、`README.md` | 已回填 `docs/02` 的可选 `voiceUrl`/`voiceToken`、`docs/05` 的语音与「复位 / 跟随」、README 的过期回前台说明；`go build ./...`（server）通过，`git diff --check` 干净；Android 单测因 `audioswitch` 依赖无法解析未完成，待维护者复核〔流水 12.36〕 |
 
 ### T1 LiveKit 独立部署
 
@@ -257,44 +257,11 @@ docker compose version # 服务器上需要
 
 ## 12. 交接流水
 
+> 历史索引：12.1–12.12 → [PROGRESS-2026Q4.md](docs/archive/PROGRESS-2026Q4.md)；12.13–12.20 → 同文件（上一轮）；12.21–12.24 → 同文件（本轮）。节号保持不变。
+
+
 > 每次收尾追加一条 `### 12.N — 标题`；N 连续、只增，轮转不改号。证据写在本条内：commit / PR / 构建产物 / 真机或服务器记录。
 > 历史索引（轮转后维护）：12.1–12.20 → [`docs/archive/PROGRESS-2026Q4.md`](docs/archive/PROGRESS-2026Q4.md)（2026-12-01 两次轮转；主账本保留 12.21–12.35）。
-
-### 12.21 — 2026-11-11 停服演练通过，T1 仅剩告警
-
-- 类型：演练
-- 状态：🚧 实现中（等待告警设置）
-- 内容：执行 `docker compose stop` 停掉 LiveKit 后，`docker ps` 仅剩 `syncwatch`（`Up 5 days (healthy)`），`8995` 仍在 `0.0.0.0` 与 `[::]` 监听；随后 `docker compose start` 恢复，`deploy.sh --check` 重新出现容器运行、三端口监听、HTTP 200、`.env` 完整的 PASS。
-- 证据：`docker compose stop` 输出 `syncwatch-livekit Stopped`；`docker ps` 仅剩 `syncwatch`；`ss -lnt` 显示 8995；恢复后 `--check` 全 PASS（镜像 digest `sha256:0e20c255…`，服务端 `1.13.11`）。
-- 遗留：停服窗口内未用客户端实测播放同步（容器与端口隔离已验证，播放同步留 T4）；临时告警未设置；手机型号/系统/浏览器待补。
-- 决策：告警设置完成后 T1 置 🔶 待验收。
-
-### 12.22 — 2026-11-11 T1 收尾并验收通过（告警豁免）
-
-- 类型：收尾
-- 状态：✅ 已验收（维护者 2026-11-11）
-- 内容：T1 部署、公网 TCP、440 Hz 音频验收、停服隔离与恢复自检均通过；维护者明确决定暂不设置临时流量/费用告警，按已接受风险记录，不阻塞 T1 收尾。T1 置 🔶 待验收。
-- 证据：流水 12.18–12.21；`PROGRESS.md` §9 告警豁免条目；未记录公网 IP、密钥或 token。提交 `37a6234`（`feat(v0.6): T1 LiveKit 部署与音频验收`），已推送 `fork/feat/android-voice`（`32ff2fe..37a6234`）。
-- 遗留：UDP 7882 与 TCP 7881 的实际选中路径未单独确认；停服窗口内未用客户端实测播放同步（留 T4）；手机型号/系统/浏览器待补。
-- 决策：维护者验收通过 T1，告警豁免维持；下一任务 T2 服务端下发 token。阶段检查点 commit + push 到 `fork/feat/android-voice`，维护者已授权。
-
-### 12.23 — 2026-11-11 T2 服务端下发 token 本地实现完成
-
-- 类型：实现
-- 状态：✅ 已验收
-- 内容：`server/main.go` 在成员成功加入后签发 6 小时 LiveKit HS256 JWT，随 `hello` 下发 `voiceUrl` / `voiceToken`；三项 `LIVEKIT_*` 完整且 URL 为 `ws://` 或 `wss://` 才启用，缺任一项或 URL 非法时两个字段都不下发，普通入房不受影响。token 权限固定为指定房间、麦克风发布与订阅，`canPublishData`、管理员、建房、录制均为 false。`server/docker-compose.yml` 接入三项环境变量，`server/.env.example` 与 fork 文档补充注入和验收口径；`tools/sim` 增加 claims 解码、长度输出与本地 HS256 校验，不输出 token 本体。
-- 证据：临时 Go 1.22.12 工具链下 `go build` 服务端、`tools/sim`、`tools/ctl` 通过，`gofmt` 与 `git diff --check` 通过。本地完整配置启动日志 `[voice] token issuance enabled`；`hello` 输出 `voiceUrl=ws://127.0.0.1:7880 tokenLen=476 sig=ok alg=HS256 sub=Alice#99cc name=Alice room=TEST01 ttl=6h0m0s join=true publish=true sources=[microphone] subscribe=true data=false admin=false create=false record=false recorder=false`。逐项缺少 `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` 及非法 URL 时均为 `voice=off` 且入房正常；`tools/ctl` 作为不解析语音字段的客户端成功入房并发送 `play`；同一昵称两次 join 得到不同后缀 `Alice#6731` / `Alice#545e`。并发复测：Alice 15:36:14 入房、Bob 15:36:15 加入后 `members=2`，A 收到 `play` / `pause` / `seek` 的 `sync` 广播；`hello` 继承既有房间 `pos=200.0 created=false`，token 为 `Alice#e2ee`、`sig=ok`、`ttl=6h0m0s`。2026-11-11 17:00–17:01 在服务器创建隔离副本，镜像 `syncwatch:t2-test`、容器 `syncwatch-t2-test`、仅绑定 `127.0.0.1:18995`；日志 `[voice] token issuance enabled`，容器环境变量名计数 3，健康检查 200。经临时 SSH 隧道跑 A/B：`voiceUrl` 存在，`tokenLen=509`、`sig=ok`、`alg=HS256`、`room=T2TEST`、`ttl=6h0m0s`，权限矩阵全通过；Bob 的 `play` / `pause` / `seek` 均广播给 Alice。测试期间生产 `syncwatch` 保持 healthy、8995 仍监听、健康接口 200；测试容器、镜像和目录已清理。提交 `0c146b6` 已 push 至 `fork/feat/android-voice`。
-- 遗留：T2 尚未更新生产部署；Windows 控制台/GUI/Android 旧客户端未实际入房（仅源码与 `tools/ctl` 兼容验证）；签发失败路径未强制触发；token 被 LiveKit 实际接受留给 T3/T4。
-- 决策：维护者 2026-11-11 确认 T2 验收通过，状态翻为 ✅，并批准提交/推送；T2 不依赖生产部署。下一步先做 T3.0 最小客户端验卡，再进入 T3 Android 接入；生产部署仍待维护者决定。
-
-### 12.24 — 2026-11-12 T3 Android 语音接入实现完成
-
-- 类型：实现
-- 状态：🔶 待验收
-- 内容：Android 依赖固定 `io.livekit:livekit-android:2.30.0` 与 `kotlinx-coroutines-android:1.8.1`；`settings.gradle` 增加 JitPack（LiveKit 的 `audioswitch` 依赖只发布在 JitPack）。新增 `VoiceClient.kt` 封装连接/断开、麦克风开关与远端音轨事件，旧连接取消后不再回调，避免重连串扰。`SyncEngine` 在 `hello` 同时含 `voiceUrl`/`voiceToken` 时回调语音配置；新增 `syncSuspended`：后台本地暂停与回前台待对齐期间不应用远端 `play`/`seek`/`forceSeek`、停止位置心跳，并抑制本地 play/pause/倍速/缓冲广播。`MainActivity` 实现 `NORMAL → BACKGROUND_LOCAL_PAUSE → FOREGROUND_PENDING_ALIGN → NORMAL` 三态：`onStop` 本地暂停、断开 LiveKit、保留信令并只发一次 `memberState=paused`；`onStart` 保持暂停并重连语音；手动 seek 后解除待对齐并恢复心跳；API 29+ 用 `onTopResumedActivityChanged`、API 24–28 用 `onPause` + `isInMultiWindowMode()` 兜底关麦；`AudioDeviceCallback` 检测有线/蓝牙/USB 耳机，拔耳机立即关麦；无耳机、权限拒绝或麦克风占用只禁用发言并提示，仍可收听。控制层底部新增麦克风按钮与开/关图标。Manifest 只新增 `RECORD_AUDIO`，并移除 LiveKit 合并的 `CAMERA`/`FOREGROUND_SERVICE*`，保留 `camera required=false` 特性声明。
-- 证据：`android/build-apk.bat` 构建成功，产物 `dist/一起看-android-v0.5.2-ui.apk` 63,787,395 字节；`aapt dump permissions` 显示 `INTERNET`、`ACCESS_NETWORK_STATE`、`WAKE_LOCK`、`RECORD_AUDIO`、`BLUETOOTH`（maxSdk 30）、`MODIFY_AUDIO_SETTINGS`，无 `CAMERA`/`FOREGROUND_SERVICE*`。`testDebugUnitTest` 与 `lintDebug` 均 BUILD SUCCESSFUL；Lint 仅剩既有警告（方向锁定、SetTextI18n、旧 API 等）。`adb devices` 为空，未做真机安装或运行。LiveKit 2.30.0 于 2026-11-02 发布，AAR `minSdkVersion=21`、`minCompileSdk=1`，运行时 Kotlin 1.9.25，与现用 minSdk 24 / compileSdk 34 / Gradle 8.7 / JDK 17 兼容。
-- 遗留：所有真机行为未验证——进房听远端、切后台不广播、回前台待对齐、分屏关麦、拔耳机关麦、无语音配置回归、蓝牙/USB 耳机路由、权限拒绝与麦克风占用路径；token 被 LiveKit 实际接受、LiveKit SDK 2.30.0 与服务器 `v1.13.11` 的实际兼容性也待 T4。窄竞态：若在 `hello` 到达前立即切后台，仍会走旧逻辑广播一次 `pause`，未处理。T3 改动尚未提交。
-- 决策：无新增决策；等待维护者用真机按 T3 完成标准验收，通过后再进入 T4。
 
 ### 12.25 — 2026-11-12 T3 真机部分验收（单机）
 
@@ -427,3 +394,18 @@ docker compose version # 服务器上需要
 - 技能校验：`session-handover/SKILL.md` SHA256 `619449E16BC30A5C1891489508AA0C19C50F022DB86C988E4E94EB1ABD57E93B`、`ledger-rotation/SKILL.md` `D2B879398E8F4DBAD59AF66E9C250E77A7C2CCA54F2F6225F3399C7116BE2449`，与 Gitee 克隆源逐字节一致。收尾后流水最大号为 `12.35`，与 §0「最近刷新」一致。
 - 遗留：按钮布局尺寸、切出位置提示、等待选择期间不受远端快照影响、对齐后按播放不拽对方、入房不起播、外放开麦回声、耳机拔插、鸿蒙平板路由，均**未做真机验证**。旧 Release `android-v0.6.0-autoalign.3`（tag 指向 `94ebc5a`）不含本次按钮改版，另一台机器应重新构建或等待新产物，不能用它验收这次改动。本次未在本机复跑服务端/Windows，未产生新 PR 提交数或 CI 结论；PR #2 的最新 head 为 `2aba0d7`，其 CI 需在 GitHub 侧确认。
 - 决策：功能代码落在 `feat/android-autoalign` 并由 PR #2 承接；为让新机器从 `main` 即可构建，同一份源码 blob 也同步到 `main` `5f79cc2`。账本与技能配置只留在 `main`，不混入功能分支。此条由实现方收尾，按 `🔶 待验收` 交接，真机通过后再补 `✅`。
+
+### 12.36 — 2026-12-01 T5 上游文档回填语音与复位/跟随行为
+
+- 类型：文档 / 交接
+- 状态：🔶 待验收（文档回填完成，待维护者复核；真机项不在本条）
+- 内容：
+  - `docs/02-同步协议.md`：`hello` 增加可选 `voiceUrl`、`voiceToken` 字段说明，补 §4.1 的配置条件、6 小时 token、房间码/身份/权限边界与 bearer 凭证禁止写日志；把“改协议必须三处同步”改为与 `AGENTS.md` 一致的五处（`server/main.go`、`windows/main.go`、`gui/syncclient.go`、`Android Protocol.kt`、本文档）。
+  - `docs/05-Android客户端.md`：版本从 0.5.2-ui 更新为 v0.6.0；补语音入口、麦克风/静音对方、免耳机开麦、耳机切换、分屏与后台行为；补回前台「复位 / 跟随」语义、等待选择期间不应用远端快照、切出位置跨进程保存、超出片长保持暂停；构建产物路径改为 `dist\一起看-android-v0.6.0.apk`，并在已知限制中标注 T3.1 真机未验收。
+  - `README.md`：把回前台“拖动进度条对齐”的过期说明改为「复位 / 跟随」按钮，不复制账本状态。
+  - `PROGRESS.md`：按 `ledger-rotation` 把 12.21–12.24 原文移入 `docs/archive/PROGRESS-2026Q4.md`（节号不变），主账本保留 12.25–12.36 共 20 条，并补历史索引。
+- 验证：服务端 `go build ./...` 编译检查（`GOCACHE`/`GOTMPDIR` 指到 `%TEMP%`）退出码 0，仅 `go telemetry` 写入警告；未在本轮保留二进制产物；`git diff --check -- README.md docs PROGRESS.md` 无空白错误；文档链接目标 `docs/branches/android-voice/02-voice-protocol.md`、`03-voice-deploy.md`、`docs/02-同步协议.md` 均存在。
+- 未验证：Android `testDebugUnitTest` 在 ASCII 临时目录失败于 `Could not find com.github.davidliu:audioswitch:039a35aefab7747c557242fa216c9ea11743b604`（LiveKit 2.30.0 传递依赖，JitPack/镜像均未命中）；本轮未编译 Windows/GUI，未跑真机，文档未做渲染截图检查。
+- 环境：Windows 开发机；JDK 17（`C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot`）；Android SDK 34；`adb devices` 无设备；本机缺 `android/keystore.properties` 与 `android/keystore/`。
+- 遗留：T5 需维护者复核文档口径；T3.1 的按钮、切出位置提示、等待选择期间隔离、按播放不拽对方、入房不起播、外放回声、耳机拔插与鸿蒙路由仍待双机真机验证；Android 依赖解析问题需在可访问 JitPack 的环境复跑。
+- 决策：本轮只回填上游文档，不改 ADR 的 `Proposed` 状态，不改协议字段与代码；T5 置 `🔶 待验收`，真机与维护者复核通过后再补 `✅`。

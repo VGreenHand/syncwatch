@@ -1,6 +1,43 @@
 > **[历史流水]** 记录当时做了什么，可查证；开工依据见主账本与文档权威图。
 
-## 12. 交接流水（归档：12.1–12.12）
+## 12. 交接流水（归档：12.1–12.24）
+
+### 12.21 — 2026-11-11 停服演练通过，T1 仅剩告警
+
+- 类型：演练
+- 状态：🚧 实现中（等待告警设置）
+- 内容：执行 `docker compose stop` 停掉 LiveKit 后，`docker ps` 仅剩 `syncwatch`（`Up 5 days (healthy)`），`8995` 仍在 `0.0.0.0` 与 `[::]` 监听；随后 `docker compose start` 恢复，`deploy.sh --check` 重新出现容器运行、三端口监听、HTTP 200、`.env` 完整的 PASS。
+- 证据：`docker compose stop` 输出 `syncwatch-livekit Stopped`；`docker ps` 仅剩 `syncwatch`；`ss -lnt` 显示 8995；恢复后 `--check` 全 PASS（镜像 digest `sha256:0e20c255…`，服务端 `1.13.11`）。
+- 遗留：停服窗口内未用客户端实测播放同步（容器与端口隔离已验证，播放同步留 T4）；临时告警未设置；手机型号/系统/浏览器待补。
+- 决策：告警设置完成后 T1 置 🔶 待验收。
+
+### 12.22 — 2026-11-11 T1 收尾并验收通过（告警豁免）
+
+- 类型：收尾
+- 状态：✅ 已验收（维护者 2026-11-11）
+- 内容：T1 部署、公网 TCP、440 Hz 音频验收、停服隔离与恢复自检均通过；维护者明确决定暂不设置临时流量/费用告警，按已接受风险记录，不阻塞 T1 收尾。T1 置 🔶 待验收。
+- 证据：流水 12.18–12.21；`PROGRESS.md` §9 告警豁免条目；未记录公网 IP、密钥或 token。提交 `37a6234`（`feat(v0.6): T1 LiveKit 部署与音频验收`），已推送 `fork/feat/android-voice`（`32ff2fe..37a6234`）。
+- 遗留：UDP 7882 与 TCP 7881 的实际选中路径未单独确认；停服窗口内未用客户端实测播放同步（留 T4）；手机型号/系统/浏览器待补。
+- 决策：维护者验收通过 T1，告警豁免维持；下一任务 T2 服务端下发 token。阶段检查点 commit + push 到 `fork/feat/android-voice`，维护者已授权。
+
+### 12.23 — 2026-11-11 T2 服务端下发 token 本地实现完成
+
+- 类型：实现
+- 状态：✅ 已验收
+- 内容：`server/main.go` 在成员成功加入后签发 6 小时 LiveKit HS256 JWT，随 `hello` 下发 `voiceUrl` / `voiceToken`；三项 `LIVEKIT_*` 完整且 URL 为 `ws://` 或 `wss://` 才启用，缺任一项或 URL 非法时两个字段都不下发，普通入房不受影响。token 权限固定为指定房间、麦克风发布与订阅，`canPublishData`、管理员、建房、录制均为 false。`server/docker-compose.yml` 接入三项环境变量，`server/.env.example` 与 fork 文档补充注入和验收口径；`tools/sim` 增加 claims 解码、长度输出与本地 HS256 校验，不输出 token 本体。
+- 证据：临时 Go 1.22.12 工具链下 `go build` 服务端、`tools/sim`、`tools/ctl` 通过，`gofmt` 与 `git diff --check` 通过。本地完整配置启动日志 `[voice] token issuance enabled`；`hello` 输出 `voiceUrl=ws://127.0.0.1:7880 tokenLen=476 sig=ok alg=HS256 sub=Alice#99cc name=Alice room=TEST01 ttl=6h0m0s join=true publish=true sources=[microphone] subscribe=true data=false admin=false create=false record=false recorder=false`。逐项缺少 `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` 及非法 URL 时均为 `voice=off` 且入房正常；`tools/ctl` 作为不解析语音字段的客户端成功入房并发送 `play`；同一昵称两次 join 得到不同后缀 `Alice#6731` / `Alice#545e`。并发复测：Alice 15:36:14 入房、Bob 15:36:15 加入后 `members=2`，A 收到 `play` / `pause` / `seek` 的 `sync` 广播；`hello` 继承既有房间 `pos=200.0 created=false`，token 为 `Alice#e2ee`、`sig=ok`、`ttl=6h0m0s`。2026-11-11 17:00–17:01 在服务器创建隔离副本，镜像 `syncwatch:t2-test`、容器 `syncwatch-t2-test`、仅绑定 `127.0.0.1:18995`；日志 `[voice] token issuance enabled`，容器环境变量名计数 3，健康检查 200。经临时 SSH 隧道跑 A/B：`voiceUrl` 存在，`tokenLen=509`、`sig=ok`、`alg=HS256`、`room=T2TEST`、`ttl=6h0m0s`，权限矩阵全通过；Bob 的 `play` / `pause` / `seek` 均广播给 Alice。测试期间生产 `syncwatch` 保持 healthy、8995 仍监听、健康接口 200；测试容器、镜像和目录已清理。提交 `0c146b6` 已 push 至 `fork/feat/android-voice`。
+- 遗留：T2 尚未更新生产部署；Windows 控制台/GUI/Android 旧客户端未实际入房（仅源码与 `tools/ctl` 兼容验证）；签发失败路径未强制触发；token 被 LiveKit 实际接受留给 T3/T4。
+- 决策：维护者 2026-11-11 确认 T2 验收通过，状态翻为 ✅，并批准提交/推送；T2 不依赖生产部署。下一步先做 T3.0 最小客户端验卡，再进入 T3 Android 接入；生产部署仍待维护者决定。
+
+### 12.24 — 2026-11-12 T3 Android 语音接入实现完成
+
+- 类型：实现
+- 状态：🔶 待验收
+- 内容：Android 依赖固定 `io.livekit:livekit-android:2.30.0` 与 `kotlinx-coroutines-android:1.8.1`；`settings.gradle` 增加 JitPack（LiveKit 的 `audioswitch` 依赖只发布在 JitPack）。新增 `VoiceClient.kt` 封装连接/断开、麦克风开关与远端音轨事件，旧连接取消后不再回调，避免重连串扰。`SyncEngine` 在 `hello` 同时含 `voiceUrl`/`voiceToken` 时回调语音配置；新增 `syncSuspended`：后台本地暂停与回前台待对齐期间不应用远端 `play`/`seek`/`forceSeek`、停止位置心跳，并抑制本地 play/pause/倍速/缓冲广播。`MainActivity` 实现 `NORMAL → BACKGROUND_LOCAL_PAUSE → FOREGROUND_PENDING_ALIGN → NORMAL` 三态：`onStop` 本地暂停、断开 LiveKit、保留信令并只发一次 `memberState=paused`；`onStart` 保持暂停并重连语音；手动 seek 后解除待对齐并恢复心跳；API 29+ 用 `onTopResumedActivityChanged`、API 24–28 用 `onPause` + `isInMultiWindowMode()` 兜底关麦；`AudioDeviceCallback` 检测有线/蓝牙/USB 耳机，拔耳机立即关麦；无耳机、权限拒绝或麦克风占用只禁用发言并提示，仍可收听。控制层底部新增麦克风按钮与开/关图标。Manifest 只新增 `RECORD_AUDIO`，并移除 LiveKit 合并的 `CAMERA`/`FOREGROUND_SERVICE*`，保留 `camera required=false` 特性声明。
+- 证据：`android/build-apk.bat` 构建成功，产物 `dist/一起看-android-v0.5.2-ui.apk` 63,787,395 字节；`aapt dump permissions` 显示 `INTERNET`、`ACCESS_NETWORK_STATE`、`WAKE_LOCK`、`RECORD_AUDIO`、`BLUETOOTH`（maxSdk 30）、`MODIFY_AUDIO_SETTINGS`，无 `CAMERA`/`FOREGROUND_SERVICE*`。`testDebugUnitTest` 与 `lintDebug` 均 BUILD SUCCESSFUL；Lint 仅剩既有警告（方向锁定、SetTextI18n、旧 API 等）。`adb devices` 为空，未做真机安装或运行。LiveKit 2.30.0 于 2026-11-02 发布，AAR `minSdkVersion=21`、`minCompileSdk=1`，运行时 Kotlin 1.9.25，与现用 minSdk 24 / compileSdk 34 / Gradle 8.7 / JDK 17 兼容。
+- 遗留：所有真机行为未验证——进房听远端、切后台不广播、回前台待对齐、分屏关麦、拔耳机关麦、无语音配置回归、蓝牙/USB 耳机路由、权限拒绝与麦克风占用路径；token 被 LiveKit 实际接受、LiveKit SDK 2.30.0 与服务器 `v1.13.11` 的实际兼容性也待 T4。窄竞态：若在 `hello` 到达前立即切后台，仍会走旧逻辑广播一次 `pause`，未处理。T3 改动尚未提交。
+- 决策：无新增决策；等待维护者用真机按 T3 完成标准验收，通过后再进入 T4。
+
 
 ### 12.1 — 2026-11-10 建立会话交接账本
 
