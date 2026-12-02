@@ -979,9 +979,11 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private fun enterForegroundAlign() {
         if (playbackLifecycle != PlaybackLifecycle.BACKGROUND_LOCAL_PAUSE) return
         playbackLifecycle = PlaybackLifecycle.NORMAL
-        engine?.setAwaitingResumeChoice(savedResumePosition() >= 0.0)
+        val awaiting = savedResumePosition() >= 0.0
+        engine?.setAwaitingResumeChoice(awaiting)
         engine?.setSyncSuspended(false)
-        engine?.applySnapshotNow()
+        // 有切出位置时先让用户选择，避免用旧快照外推出的位置误判“超出片长”。
+        if (!awaiting) engine?.applySnapshotNow()
         connectVoice()
         refreshResumeChoice()
     }

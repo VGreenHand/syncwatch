@@ -105,8 +105,9 @@ class SyncEngine(
                 main.postDelayed(this, HB_INTERVAL)
                 return
             }
-            // 对齐后尚未起播时，上报“房间此刻应在的位置”，避免被判成漂移后被 forceSeek 推着走。
-            val reportPos = if (pendingStart) currentSnapshotPos() else player.currentPos()
+            // 对齐后尚未起播、或等用户选择期间，本机停在切出位置；上报“房间此刻应在的位置”，
+            // 避免停在原地被判成漂移、进而被 forceSeek 推着走。
+            val reportPos = if (pendingStart || awaitingResumeChoice) currentSnapshotPos() else player.currentPos()
             send(Protocol.heartbeat(reportPos, player.currentRate()))
             val st = when {
                 player.isBuffering() -> "buffering"
@@ -282,6 +283,7 @@ class SyncEngine(
                 suppress(600)
                 player.seekTo(roomPos)
                 pos = roomPos
+                rememberSnapshot("playing", pos, player.currentRate())
                 send(Protocol.play(pos, player.currentRate()))
                 sendMemberState("playing")
                 listener.onNotice("已跟随房间进度 ${fmt(pos)} 继续播放")
@@ -290,6 +292,7 @@ class SyncEngine(
             return
         }
         roomState = "playing"
+        rememberSnapshot("playing", pos, player.currentRate())
         send(Protocol.play(pos, player.currentRate()))
         sendMemberState("playing")
         listener.onNotice("你播放了 @${fmt(pos)}")
@@ -304,6 +307,7 @@ class SyncEngine(
         if (player.isBuffering()) return
         if (roomState == "paused") return
         roomState = "paused"
+        rememberSnapshot("paused", player.currentPos(), player.currentRate())
         send(Protocol.pause(player.currentPos()))
         sendMemberState("paused")
         listener.onNotice("你暂停了 @${fmt(player.currentPos())}")
@@ -315,6 +319,7 @@ class SyncEngine(
         alignPending = false
         pendingStart = false
         if (!helloReceived.get() || suppressed()) return
+        rememberSnapshot(roomState, pos, player.currentRate())
         send(Protocol.seek(pos))
         listener.onNotice("你跳转到了 ${fmt(pos)}")
     }
@@ -329,6 +334,7 @@ class SyncEngine(
         if (syncSuspended || awaitingResumeChoice) return
         if (!helloReceived.get() || suppressed()) return
         if (roomState != "playing") return
+        rememberSnapshot("playing", player.currentPos(), rate)
         send(Protocol.play(player.currentPos(), rate))
         listener.onNotice("你调整了 ${String.format(Locale.CHINA, "%.2f", rate)}× 倍速")
     }
@@ -348,6 +354,7 @@ class SyncEngine(
     fun setAwaitingResumeChoice(awaiting: Boolean) {
         Log.i(TAG, "awaitingResumeChoice=$awaiting")
         awaitingResumeChoice = awaiting
+        if (awaiting) alignPending = false
     }
 
     /** 回前台后按最近快照对齐位置，但不自动播放；服务器的新 hello/sync 到达后会再校正。 */
@@ -391,9 +398,21 @@ class SyncEngine(
             player.pause(player.currentPos())
             return
         }
+        if (pos > duration + 1.0) {
+            // 快照在后台期间被外推过头，不能硬拉片尾；保持暂停并让用户知道片源可能不一致。
+            alignPending = false
+            pendingStart = false
+            roomState = "paused"
+            player.pause(player.currentPos())
+            listener.onNotice(
+                "房间进度 ${fmt(pos)} 超出本地影片长度 ${fmt(duration)}，已暂停；请确认双方是同一片源"
+            )
+            return
+        }
         val safePos = pos.coerceIn(0.0, duration)
         roomState = "playing"
         pendingStart = false
+        rememberSnapshot("playing", safePos, snapshotRate)
         player.seekTo(safePos)
         player.play(safePos, snapshotRate)
         listener.onNotice("已跟随房间进度 ${fmt(safePos)}")
@@ -410,6 +429,7 @@ class SyncEngine(
         pendingStart = false
         val duration = player.durationSec()
         val target = if (duration > 0) pos.coerceIn(0.0, duration) else pos
+        rememberSnapshot("paused", target, snapshotRate)
         player.seekTo(target)
         player.pause(target)
         send(Protocol.pause(target))
@@ -419,7 +439,7 @@ class SyncEngine(
 
     /** 播放器 READY 回调：补上因未就绪而跳过的对齐。 */
     fun onPlayerReady() {
-        if (!alignPending || syncSuspended) return
+        if (!alignPending || syncSuspended || awaitingResumeChoice) return
         alignPending = false
         val pos = currentSnapshotPos()
         diagnosticsAlign("deferred align", pos)
