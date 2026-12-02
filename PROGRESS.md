@@ -13,14 +13,14 @@
 |---|---|
 | 最后更新 | 2026-12-02 |
 | 工作线 | v0.6 Android 自动对齐（上游已合并语音；PR #2 待审；内部账本在 `main`，功能施工用短分支） |
-| 分支 / 基线 | 开发基线 `main`（`fork/main`，按钮改版代码在 `5f79cc2`；本交接提交之后的最新 head 以远端为准）；功能基线 `feat/android-autoalign`（`2aba0d7`，已 push 至 `fork/feat/android-autoalign`，对上游开 PR `yangnicejin/syncwatch#2`）；本机独立分支 `feat/android-autoalign-pc-a`（`6eccacc`，从 `2aba0d7` 起，T5 文档回填，已 push）；旧施工分支 `feat/android-voice`（`06823fa`）与 `pr/android-voice`（`5c81d6c`）已归档只读，PR #1 已由上游合并〔流水 12.32–12.37〕 |
+| 分支 / 基线 | 开发基线 `main`（`fork/main`，按钮改版代码在 `5f79cc2`；本交接提交之后的最新 head 以远端为准）；功能基线 `feat/android-autoalign`（`2aba0d7`，已 push 至 `fork/feat/android-autoalign`，对上游开 PR `yangnicejin/syncwatch#2`）；本机独立分支 `feat/android-autoalign-pc-a`（`8949262`，从 `2aba0d7` 起，T5 文档回填 + 模拟器自测修复，已 push）；旧施工分支 `feat/android-voice`（`06823fa`）与 `pr/android-voice`（`5c81d6c`）已归档只读，PR #1 已由上游合并〔流水 12.32–12.38〕 |
 | 状态 | 上游已合并 PR #1，语音成为上游能力（v0.6.0，versionCode 8，免耳机开麦与静音对方由上游自行实现）；T1 已验收（告警按维护者决定豁免）；T2 已验收；T3 ✅ 已验收（单机真机；分屏退出房间为已知偏差）；T3.1 自动对齐与取消耳机门控 🔶 待验收（本机 `assembleDebug` / `testDebugUnitTest` / `lintDebug` 通过，真机未验证）〔流水 12.33–12.35〕；T4 未完成验收：缺两台 Android 真机对测、延迟采样、5% 丢包、Wi-Fi→蜂窝切换与 30 分钟 soak，维护者 2026-11-13 决定边用边测〔流水 12.27〕；诊断日志当前只存在于已归档的旧分支，未进上游，是否移植待定〔流水 12.30、12.33〕 |
 | 当前占用 | 2026-12-02 本机 `D:\Study\Project\syncwatch`（`main`）与 `D:\Study\Project\syncwatch-pc-a`（`feat/android-autoalign-pc-a`）；另一台机器的分支尚未看到推送，合并前先比对 |
-| 最近刷新 | 流水 12.37（2026-12-02） |
-| 下一步 | 比对 `fork/feat/android-autoalign-pc-a` `6eccacc` 与另一台机器的分支（`git ls-remote` 于 2026-12-02 仍未见后者新推送）；随后从含 `2aba0d7` 的构建做双机真机验收：回前台固定显示「复位 / 跟随」按钮、禁止自动播放、切出位置提示、等待选择期间不受远端快照影响、对齐后按播放不拽对方、外放开麦回声、拔插耳机、鸿蒙平板路由。本机当前无 Android 真机，真机项无法推进；同时等上游审 [PR #2](https://github.com/yangnicejin/syncwatch/pull/2)〔流水 12.35–12.37〕 |
+| 最近刷新 | 流水 12.38（2026-12-02） |
+| 下一步 | 比对 `fork/feat/android-autoalign-pc-a` `8949262` 与另一台机器的分支（`git ls-remote` 于 2026-12-02 仍未见后者新推送）；从含 `8949262` 的构建做双机真机验收：回前台固定显示「复位 / 跟随」按钮、禁止自动播放、切出位置提示、等待选择期间不受远端快照影响、对齐后按播放不拽对方、外放开麦回声、拔插耳机、鸿蒙平板路由。本机当前无 Android 真机，真机项无法推进；同时等上游审 [PR #2](https://github.com/yangnicejin/syncwatch/pull/2)〔流水 12.35–12.38〕 |
 | 开放决策 | 见 §9 待定表（TLS、SDK 版本、流量阈值、机型清单等；LiveKit 服务端版本与网络已定） |
-| 已验证 | 服务器已部署 `syncwatch-livekit`，镜像 `v1.13.11`，三端口监听，公网 HTTP 200，`node_ip` 生效；T1 音频验收与停服演练通过；T2 本地与服务端副本的 token 签名/TTL/权限矩阵通过；T3 单机真机（`nubia NX799J` / Android 16）语音入房、远端 440Hz、后台本地暂停无 `pause` 广播通过；T4 手动联调（手机 + 电脑测试页）双向语音可听，拔插耳机 3 次、飞行模式恢复、切出切回通过〔流水 12.18–12.27〕；2026-11-17 诊断日志模拟器导出通过〔流水 12.30〕；2026-12-01 上游已合并 PR #1（`1c180dc`）并自行收敛（免耳机开麦、静音对方、ABI 收敛、versionCode 8），上游 `main` 为 `974d635`；自动对齐 `55678d5`、按钮改版 `2aba0d7` 在本机与 `main` `5f79cc2` 上 `assembleDebug`、`testDebugUnitTest`、`lintDebug` 均通过（功能分支 `1m 30s`；`main` `35s`），`git diff --check` 干净；本机独立分支 `bbfbda1` / `6eccacc` 在同一工作树 `--offline assembleDebug testDebugUnitTest lintDebug` → `BUILD SUCCESSFUL in 2m 32s`；2026-12-02 `main` 账本 `c0d13ad..854f4b9` 已 push，`git ls-remote` 核对远端分支一致〔流水 12.33–12.37〕 |
-| 未验证 | 两台 Android 真机对测、T4 3 轮延迟样本及 p50/p95、5% 丢包、Wi-Fi→蜂窝切换、30 分钟 soak、音频码率/成本阈值、LiveKit clock skew/jitter、UDP 7882 与 TCP 7881 实际选中路径；停服窗口内未用客户端实测播放同步；分屏检测会退出房间（维护者已接受并搁置）；Windows 控制台/GUI/Android 旧客户端未实际入房（仅源码与 `tools/ctl` 兼容验证）；签发失败路径未强制触发；本机缺 `android/keystore.properties` 与 `android/keystore/`，只能 `assembleDebug`，release 签名产物未在本机复现；Windows/GUI 与服务端构建未在本机复跑（PATH 无 Go）；诊断日志的成员抽屉导出、7 天/2 MB 清理与真机双机转发未验证〔流水 12.31〕；12.35 的「复位/跟随」按钮、切出位置提示、等待选择期间不受远端快照影响、对齐后按播放不拽对方、入房不起播、外放开麦回声、耳机拔插与鸿蒙路由均未真机验证〔流水 12.35〕 |
+| 已验证 | 服务器已部署 `syncwatch-livekit`，镜像 `v1.13.11`，三端口监听，公网 HTTP 200，`node_ip` 生效；T1 音频验收与停服演练通过；T2 本地与服务端副本的 token 签名/TTL/权限矩阵通过；T3 单机真机（`nubia NX799J` / Android 16）语音入房、远端 440Hz、后台本地暂停无 `pause` 广播通过；T4 手动联调（手机 + 电脑测试页）双向语音可听，拔插耳机 3 次、飞行模式恢复、切出切回通过〔流水 12.18–12.27〕；2026-11-17 诊断日志模拟器导出通过〔流水 12.30〕；2026-12-01 上游已合并 PR #1（`1c180dc`）并自行收敛（免耳机开麦、静音对方、ABI 收敛、versionCode 8），上游 `main` 为 `974d635`；自动对齐 `55678d5`、按钮改版 `2aba0d7` 在本机与 `main` `5f79cc2` 上 `assembleDebug`、`testDebugUnitTest`、`lintDebug` 均通过（功能分支 `1m 30s`；`main` `35s`），`git diff --check` 干净；本机独立分支 `bbfbda1` / `6eccacc` 在同一工作树 `--offline assembleDebug testDebugUnitTest lintDebug` → `BUILD SUCCESSFUL in 2m 32s`；2026-12-02 `main` 账本 `c0d13ad..854f4b9` 已 push，`git ls-remote` 核对远端分支一致〔流水 12.33–12.37〕；`pc-a` `8949262` 修复过期快照对齐，模拟器 + 脚本第二端验证入房不起播、回前台不自动播放、等待选择拦截远端快照、复位改房间锚点、跟随对齐〔流水 12.38〕 |
+| 未验证 | 两台 Android 真机对测、T4 3 轮延迟样本及 p50/p95、5% 丢包、Wi-Fi→蜂窝切换、30 分钟 soak、音频码率/成本阈值、LiveKit clock skew/jitter、UDP 7882 与 TCP 7881 实际选中路径；停服窗口内未用客户端实测播放同步；分屏检测会退出房间（维护者已接受并搁置）；Windows 控制台/GUI/Android 旧客户端未实际入房（仅源码与 `tools/ctl` 兼容验证）；签发失败路径未强制触发；本机缺 `android/keystore.properties` 与 `android/keystore/`，只能 `assembleDebug`，release 签名产物未在本机复现；Windows/GUI 与服务端构建未在本机复跑（PATH 无 Go）；诊断日志的成员抽屉导出、7 天/2 MB 清理与真机双机转发未验证〔流水 12.31〕；「复位/跟随」按钮、切出位置提示、等待选择拦截、对齐后按播放不拽对方、入房不起播只在模拟器 + 脚本第二端验证，真机未验证；外放开麦回声、耳机拔插与鸿蒙路由未验证〔流水 12.35、12.38〕 |
 | 导航 | 本表 → ADR → `docs/02` → §7 当前任务行；历史见 §12；交接 skill 配置见 `AGENTS.md`「会话交接配置」 |
 
 ## 1. 目标
@@ -134,7 +134,7 @@ docker compose version # 服务器上需要
 | T1 LiveKit 独立部署 | ✅ 已验收 | 发布端发送已知音频，另一公网客户端听到；端口、告警与停服演练符合预期 | 部署/公网 TCP/440 Hz 音频/停服隔离均通过；告警按维护者决定豁免〔流水 12.18–12.22〕 |
 | T2 服务器下发 token | ✅ 已验收 | `hello` 含 `voiceUrl` 与 6h token；权限限定麦克风发布与音频订阅；异常时不泄露凭证 | 本地 `tools/sim`：`sig=ok`、TTL `6h0m0s`、权限矩阵通过；缺配置/错误 URL 为 `voice=off`；`tools/ctl` 入房与并发 `sync` 通过；隔离服务器副本使用真实 `LIVEKIT_*` 通过，生产未动；维护者 2026-11-11 确认验收；旧客户端真机与签发失败路径待 T3/T4〔流水 12.23〕 |
 | T3 Android 接入 | ✅ 已验收 | 单机能进房听到远端；后台本地暂停不广播；分屏只关麦；无语音配置时行为不变 | 2026-11-13 真机 NX799J/Android 16：440Hz 远端接收、后台本地暂停且无 `pause` 广播均通过；分屏退出房间作为已知偏差由维护者接受〔流水 12.26〕 |
-| T3.1 自动对齐与外放开麦 | 🔶 待验收 | 回前台按房间锚点对齐但**不自动起播**，用户选「复位」（房间级退回切出点并暂停）或「跟随」（仅本机对齐并播放）；麦默认关，无耳机可开麦；拔耳机只关麦不断语音；目标超出片长保持暂停并提示 | 外放开麦由上游 `0f65d22` 实现；自动对齐基线 `55678d5`，播放器内选择按钮 `2aba0d7`，本机 `assembleDebug` / `testDebugUnitTest` / `lintDebug` 通过；PR #2 需重跑 CI 后确认最新提交；真机验证未做〔流水 12.32–12.35〕 |
+| T3.1 自动对齐与外放开麦 | 🔶 待验收 | 回前台按房间锚点对齐但**不自动起播**，用户选「复位」（房间级退回切出点并暂停）或「跟随」（仅本机对齐并播放）；麦默认关，无耳机可开麦；拔耳机只关麦不断语音；目标超出片长保持暂停并提示 | 外放开麦由上游 `0f65d22` 实现；自动对齐基线 `55678d5`，播放器内选择按钮 `2aba0d7`；`pc-a` `8949262` 修复过期快照对齐，`assembleDebug` / `testDebugUnitTest` / `lintDebug` 通过；模拟器 + 脚本第二端验证按钮与快照逻辑，真机未验证〔流水 12.32–12.38〕 |
 | T4 双机联调 | 🚧 实现中 | 按固定采样、丢包、切换与 30 分钟口径通过，并记录机型、系统、网络与原始数据 | 2026-11-13 NX799J/Android 16 + 电脑双向语音、耳机断开/恢复、飞行模式恢复、切后台返回与 seek 播放通过；第二端为电脑浏览器测试页，非第二台 Android 真机；维护者决定转线上试用，延迟/丢包/soak 暂缓；2026-11-16 干净分支已开 Draft PR，未验收项不阻塞试用〔流水 12.27–12.28〕 |
 | 诊断日志 | 🔶 待验收 | 自动记录 + 显式导出；按天写入、保留 7 天/2 MB；join 密码与 token 脱敏；首页与成员抽屉可导出并分享 | `assembleDebug testDebugUnitTest` 通过；模拟器 `f04_test` 首页导出拉起分享面板；临时 WebSocket 实测 `password=***`、`voiceTokenLen=21`；成员抽屉导出、清理上限与真机双机转发未验证〔流水 12.30–12.31〕 |
 | T5 文档 | 🔶 待验收 | 上游已合并语音，文档需从 fork 目录回填到上游 `docs/02`、`docs/05`、`README.md` | 上游合并时已更新 ADR；`docs/02` 已补 `voiceUrl` / `voiceToken` 与 §3.1，`docs/05` 已补语音与回前台按钮行为，`docs/branches/android-voice/05` 已改为当前语义，README 回前台操作说明已修正；提交 `bbfbda1`、`6eccacc`，均已 push；内容待维护者过目〔流水 12.36〕 |
@@ -456,3 +456,26 @@ docker compose version # 服务器上需要
 - 修正：§0 「分支 / 基线」不再内嵌 `main` 自身的 commit（沿 `ce09fd1` 的「消除基线自引用」规则），改为「最新 head 以远端为准」；功能分支与 `pc-a` 仍写固定基线。
 - 轮转检查：`PROGRESS.md` 约 65.0 KB，超过 60 KB 阈值；但流水仅 12.21–12.37 共 17 节，少于保留窗口 20 节，无段可切，本次不轮转。
 - 决策：另一台机器推送其分支后，以共同基线 `2aba0d7` 对比两边改动；本机不主动暂停开发，先在 `pc-a` 推进不依赖第二台机器的项。
+
+### 12.38 — 2026-12-02 模拟器 + 脚本第二端自测：修复过期快照对齐
+
+- 类型：自测 / 修复
+- 状态：🔶 待验收（仅有模拟器与脚本验证，真机未验证）
+- 环境：Android Emulator `f04_test`（Android 16 / API 36 / x86_64），Debug APK（versionCode 8 / 0.6.0）；本机 `syncwatch-server.exe`（2026-11-13 构建，`voice` 未配置）监听 `127.0.0.1:8995`，模拟器经 `adb reverse tcp:8995` 接入；第二端为 `$env:TEMP\swtest\ctl.mjs`（Node 24 内置 WebSocket，临时脚本不入库）。
+- 通过的项：
+  - 入房不自动起播：加入房间后停在 `00:00`，房间 `paused`。
+  - 远端 `play` 能带动本机：第二端 play 2s，本机 members 先 `buffering` 后 `playing`，推进到片尾后自动 `paused`。
+  - 回前台不自动播放：切后台再回前台，画面停在切出位置，显示「复位到 MM:SS / 跟随房间」，`btnPlayPause` 禁用，`media_session active=false`。
+  - 等待选择期间不应用远端快照：第二端 seek 6s 后，本机仍停在切出位置，未跟随。
+  - 「复位」走房间级 pause：本机发 `{"type":"pause","position":6.473}`，第二端收到 `sync state=paused pos=6.473 operator=Testery`。
+  - 「跟随」房间已暂停：对齐到房间位置 12s 并保持暂停，心跳报 12s，未改动房间。
+- 修复（`8949262`，2 文件 +27/−5）：
+  - `SyncEngine` 本地 `play/pause/seek/rate` 成功后更新本地快照。此前服务端不回显给发起者，快照会一直停在别人最后一次广播的位置；后台超过几十秒后回前台，旧快照被外推成超前位置。
+  - 等待选择期间心跳改报房间推算位置，而不是本机停住的切出位置；否则服务端连续两次判漂移后下发 `forceSeek`。
+  - `enterForegroundAlign()` 有切出位置时不再先 `applySnapshotNow()`，避免用旧快照外推出的位置误报“超出片长”；`onPlayerReady()` 在选择期间也不补对齐。
+  - 「跟随」目标超过片长时保持暂停并提示核对片源，不再 `coerceIn` 硬拉到片尾。
+- 修复前失败证据（修复前 APK）：等待 38s 后点「跟随」，日志 `follow state=playing pos=57.475`，随后在 8.1s 处反复 `onLocalSeek`/`buffering` 抖动；另一轮房间已暂停在 27.282s，回前台却 `auto align pos=53.96` 并提示超出片长。
+- 修复后验证：`gradlew --offline assembleDebug testDebugUnitTest lintDebug` → `BUILD SUCCESSFUL in 2m 31s`；同一场景日志为等待期间心跳 `62.736 → 67.737`（按房间推算，未被 `forceSeek`），点「跟随」后提示超出片长并保持 `00:28`。
+- 未验证：真机（本机 `adb devices` 无设备）、音频、外放回声、耳机拔插、鸿蒙路由、双机延迟/丢包/soak；8 秒片源下的行为只作逻辑参考。
+- 遗留：模拟器自测只能证明按钮与快照逻辑，不构成 T3.1 验收；修复需与另一台机器分支比对后再进 PR #2。
+- 决策：自测发现的问题按“实现方收尾”处理，仍为 `🔶 待验收`；账本只写模拟器结论，真机项保持未验证。
