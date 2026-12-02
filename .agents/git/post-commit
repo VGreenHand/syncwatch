@@ -1,0 +1,31 @@
+#!/bin/sh
+# 自动推送当前分支到 origin。
+#
+# 由 tools/install-git-hooks.ps1 安装到 .git/hooks/，不依赖 core.hooksPath，
+# 因此切换功能分支后仍然生效。跳过方式：SKIP_AUTO_PUSH=1 git commit ...
+
+if [ "${SKIP_AUTO_PUSH:-0}" = "1" ]; then
+    exit 0
+fi
+
+branch=$(git symbolic-ref --quiet --short HEAD) || exit 0
+case "$branch" in
+    main|feat/*|fix/*|docs/*|chore/*|codex/*) ;;
+    *) exit 0 ;;
+esac
+
+remote=$(git config --get "branch.$branch.remote") || remote=origin
+merge=$(git config --get "branch.$branch.merge") || merge="refs/heads/$branch"
+[ "$remote" = "." ] && exit 0
+case "$merge" in
+    refs/heads/*) remote_branch=${merge#refs/heads/} ;;
+    *) exit 0 ;;
+esac
+
+if ! GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=Never \
+    git -c credential.interactive=false push --quiet "$remote" "HEAD:$remote_branch"; then
+    echo "Auto-push failed for $branch -> $remote/$remote_branch; the commit is kept locally." >&2
+    echo "Run 'git push' to see details, then retry with 'git push --force-with-lease' only after checking the remote." >&2
+fi
+
+exit 0

@@ -15,9 +15,9 @@
 | 工作线 | v0.6 Android 自动对齐（上游已合并语音；PR #2 待审；内部账本在 `main`，功能施工用短分支） |
 | 分支 / 基线 | 开发基线 `main`（`fork/main`，按钮改版代码在 `5f79cc2`；本交接提交之后的最新 head 以远端为准）；功能基线 `feat/android-autoalign`（远端仍为 `2aba0d7`，本地已接上快照修复 `f39bf12`，对上游开 PR `yangnicejin/syncwatch#2`）；本机独立分支 `feat/android-autoalign-pc-a`（`8949262`，从 `2aba0d7` 起，T5 文档回填 + 模拟器自测修复，已 push）；旧施工分支 `feat/android-voice`（`06823fa`）与 `pr/android-voice`（`5c81d6c`）已归档只读，PR #1 已由上游合并〔流水 12.32–12.41〕 |
 | 状态 | 上游已合并 PR #1，语音成为上游能力（v0.6.0，versionCode 8，免耳机开麦与静音对方由上游自行实现）；T1 已验收（告警按维护者决定豁免）；T2 已验收；T3 ✅ 已验收（单机真机；分屏退出房间为已知偏差）；T3.1 自动对齐与取消耳机门控 🔶 待验收（`f39bf12` 在 `assembleDebug` / `testDebugUnitTest` / `lintDebug` 通过，真机未验证）〔流水 12.33–12.41〕；T4 未完成验收：缺两台 Android 真机对测、延迟采样、5% 丢包、Wi-Fi→蜂窝切换与 30 分钟 soak，维护者 2026-11-13 决定边用边测〔流水 12.27〕；诊断日志当前只存在于已归档的旧分支，未进上游，是否移植待定〔流水 12.30、12.33〕 |
-| 当前占用 | 2026-12-02 本机 `D:\Study\Project\syncwatch`（`main`）与 `D:\Study\Project\syncwatch-pc-a`（`feat/android-autoalign-pc-a`）；`main` 已同步 `fork/main`；`feat/android-autoalign` 本地已接上 `8949262` 的等价补丁 `f39bf12`，尚未推送；双机测试 APK 已生成，等待维护者手动安装 |
-| 最近刷新 | 流水 12.42（2026-12-02） |
-| 下一步 | 维护者把桌面 APK 装到两台 arm64 真机，按 §7 T3.1 完成双机验收；`feat/android-autoalign` `f39bf12` 仍需用 GitHub Desktop 推送，使 PR #2 包含该修复。同时等上游审 [PR #2](https://github.com/yangnicejin/syncwatch/pull/2)〔流水 12.41–12.42〕 |
+| 当前占用 | 2026-12-02 本机 `D:\Study\Project\syncwatch`（`main`）与 `D:\Study\Project\syncwatch-pc-a`（`feat/android-autoalign-pc-a`）；`main` 已同步 `fork/main`；`feat/android-autoalign` 的 `f39bf12` 已推送到 `origin`，PR #2 远端 head 已更新；双机测试 APK 已生成，等待维护者手动安装〔流水 12.43〕 |
+| 最近刷新 | 流水 12.43（2026-12-02） |
+| 下一步 | 维护者把桌面 APK 装到两台 arm64 真机，按 §7 T3.1 完成双机验收；已登录的机器安装 `.agents/git/install.ps1` 后可自动推送，另一台开发机拉取 `main` 后同样安装一次；同时等上游审 [PR #2](https://github.com/yangnicejin/syncwatch/pull/2)〔流水 12.42–12.43〕 |
 | 开放决策 | 见 §9 待定表（TLS、SDK 版本、流量阈值、机型清单等；LiveKit 服务端版本与网络已定） |
 | 已验证 | 服务器已部署 `syncwatch-livekit`，镜像 `v1.13.11`，三端口监听，公网 HTTP 200，`node_ip` 生效；T1 音频验收与停服演练通过；T2 本地与服务端副本的 token 签名/TTL/权限矩阵通过；T3 单机真机（`nubia NX799J` / Android 16）语音入房、远端 440Hz、后台本地暂停无 `pause` 广播通过；T4 手动联调（手机 + 电脑测试页）双向语音可听，拔插耳机 3 次、飞行模式恢复、切出切回通过〔流水 12.18–12.27〕；2026-11-17 诊断日志模拟器导出通过〔流水 12.30〕；2026-12-01 上游已合并 PR #1（`1c180dc`）并自行收敛（免耳机开麦、静音对方、ABI 收敛、versionCode 8），上游 `main` 为 `974d635`；自动对齐 `55678d5`、按钮改版 `2aba0d7` 在本机与 `main` `5f79cc2` 上 `assembleDebug`、`testDebugUnitTest`、`lintDebug` 均通过（功能分支 `1m 30s`；`main` `35s`），`git diff --check` 干净〔流水 12.33–12.35〕；服务端 `go build ./...` 编译检查退出码 0；`docs/02`、`docs/05`、README 的语音与复位/跟随文档已回填，`git diff --check` 干净〔流水 12.39〕；2026-12-02 `main` 账本 `c0d13ad..854f4b9` 已 push，`git ls-remote` 核对远端分支一致〔流水 12.37〕；`pc-a` `8949262` 修复过期快照对齐，模拟器 + 脚本第二端验证入房不起播、回前台不自动播放、等待选择拦截远端快照、复位改房间锚点、跟随对齐〔流水 12.38〕；`feat/android-autoalign` 的 `f39bf12` 与 `8949262` patch-id 一致，`assembleDebug testDebugUnitTest lintDebug` → `BUILD SUCCESSFUL in 1m 31s`〔流水 12.41〕；临时测试签名的 release APK `syncwatch-v0.6.0-autoresume-test.apk` 构建成功，v2/v3 签名通过，模拟器安装启动并渲染首页通过〔流水 12.42〕 |
 | 未验证 | 两台 Android 真机对测、T4 3 轮延迟样本及 p50/p95、5% 丢包、Wi-Fi→蜂窝切换、30 分钟 soak、音频码率/成本阈值、LiveKit clock skew/jitter、UDP 7882 与 TCP 7881 实际选中路径；停服窗口内未用客户端实测播放同步；分屏检测会退出房间（维护者已接受并搁置）；Windows 控制台/GUI/Android 旧客户端未实际入房（仅源码与 `tools/ctl` 兼容验证）；签发失败路径未强制触发；本机缺 `android/keystore.properties` 与 `android/keystore/`，只能 `assembleDebug`，release 签名产物未在本机复现；Windows/GUI 与服务端构建未在本机复跑（PATH 无 Go）；诊断日志的成员抽屉导出、7 天/2 MB 清理与真机双机转发未验证〔流水 12.31〕；「复位/跟随」按钮、切出位置提示、等待选择拦截、对齐后按播放不拽对方、入房不起播只在模拟器 + 脚本第二端验证，真机未验证；外放开麦回声、耳机拔插与鸿蒙路由未验证〔流水 12.35、12.38〕；T5 文档只做源码核对，未做渲染/链接自动检查〔流水 12.39〕 |
@@ -499,3 +499,15 @@ docker compose version # 服务器上需要
 - 未验证：两台真机安装与 T3.1 全部场景；APK 默认服务器仍是 `127.0.0.1:8995`，真机需在「高级设置 · 服务器地址」改成实际服务器地址，或由维护者提供带正确地址的构建。
 - 遗留：`feat/android-autoalign` `f39bf12` 与 `main` 账本均未推送（本机无 GitHub 凭据）。
 - 决策：该 APK 只用于本次双机验收，不放入 `dist/`、不替代正式签名发布包。
+
+### 12.43 — 2026-12-02 自动推送落地并同步 main / PR 分支
+
+- 类型：工具 / 交接
+- 状态：🔶 待验收（T3.1 状态不变；本条只处理推送链路）
+- 推送：`git fetch origin --prune` 后确认 `origin/main` 无分叉，执行 `git push origin main`，`bee7a1b..871fcd3` 成功；`main` 与 `origin/main` 均为 `871fcd3`。`feat/android-autoalign` 的 `f39bf12` 已推送并由 `git rev-parse origin/feat/android-autoalign` 核对一致，PR #2 远端 head 不再是 `2aba0d7`〔流水 12.41–12.42〕。
+- 登录排查：GitHub 登录页与 API 从本机返回 HTTP 200；系统与 Git 代理均为 `127.0.0.1:7897`；GitHub Desktop 3.6.6 / 3.7.1 日志显示账号 `VGreenHand` 已登录且成功推送，只有统计上报 403。先前“登录失败、打不开页面”未在日志中复现；用默认浏览器 Edge 打开 `https://github.com/login` 后页面正常渲染，维护者手动登录完成。安全边界：未读取、未输出任何令牌或密钥。
+- 凭据：`git credential-manager get` 返回 `host=github.com`、`username=VGreenHand` 且凭据可取；`GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=Never git push --dry-run origin feat/android-autoalign` 退出码 0（`Everything up-to-date`），确认可免界面推送。
+- 自动推送：新增 `.agents/git/post-commit` 与 `.agents/git/install.ps1`，并在本机执行安装；模板复制到 `.git/hooks/post-commit` 后 SHA256 一致，`bash -n` 退出码 0。hook 只推 `origin` 当前分支，不推 `upstream`、不 force，只处理 `main` / `feat/*` / `fix/*` / `docs/*` / `chore/*` / `codex/*`；失败保留本地提交并报错。跳过单次推送用 `SKIP_AUTO_PUSH=1`。临时裸仓库测试：自动推送后远端与本地提交一致，设置跳过变量后远端不变、本地领先。
+- 说明：自动推送只在安装过 hook 的克隆中生效，GitHub Desktop 自己的推送按钮不依赖 hook；`git commit --no-verify` 同样不会触发。另一台开发机拉取 `main` 后需执行一次 `powershell -ExecutionPolicy Bypass -File .agents\git\install.ps1`。
+- 验证：`git diff --check` 通过；hook 模板与安装后文件哈希一致；`tools/README.md` 已补安装与跳过说明。`PROGRESS.md` 为 71,878 B，超过 60 KB 阈值，但主账本只有 12.25–12.43 共 19 条流水，少于保留窗口 20 条，无段可切，本次不轮转。
+- 遗留：本条提交由新安装的 hook 自动推送，推送结果需在提交后核对 `origin/main`；T3.1 双机真机验收仍未执行。

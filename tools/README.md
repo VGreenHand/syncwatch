@@ -1,5 +1,7 @@
 # 联调工具（不是产品代码）
 
+> 自动推送的 hook 模板在 `.agents/git/`，安装方法见文末「自动推送」；模板只存在于 `main`，不进功能分支。
+
 改完服务端或协议，用这两个小程序做回归，比开播放器快得多。
 
 ## sim —— 模拟成员
@@ -34,3 +36,16 @@ go run . -room TEST01 -name remote -cmd seek  -pos 120
 | `-addr` | 127.0.0.1:8995 | 服务器地址 |
 
 典型用法：手机上开着 App 进房，然后用 `ctl` 在电脑上发指令，观察手机是否跟随。
+
+## 自动推送（本机 Git hook）
+
+仓库内只保留 hook 模板；安装后，每次 `git commit` 会把当前分支推到 `origin` 的同名分支，不再需要打开 GitHub Desktop。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .agents\git\install.ps1
+```
+
+- 只推 `origin`，不推 `upstream`，也不 force。
+- 只处理 `main`、`feat/*`、`fix/*`、`docs/*`、`chore/*`、`codex/*`；其他分支不动。
+- 需要临时跳过时：`$env:SKIP_AUTO_PUSH='1'; git commit ...`。
+- 推送失败不会回滚本地提交，会在终端报错；网络或凭据恢复后执行一次 `git push` 即可。
