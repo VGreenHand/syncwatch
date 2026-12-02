@@ -13,13 +13,13 @@
 |---|---|
 | 最后更新 | 2026-12-02 |
 | 工作线 | v0.6 Android 自动对齐（上游已合并语音；PR #2 待审；内部账本在 `main`，功能施工用短分支） |
-| 分支 / 基线 | 开发基线 `main`（`fork/main` `c0d13ad`，按钮改版代码在 `5f79cc2`）；功能基线 `feat/android-autoalign`（`2aba0d7`，已 push 至 `fork/feat/android-autoalign`，对上游开 PR `yangnicejin/syncwatch#2`）；本机独立分支 `feat/android-autoalign-pc-a`（`6eccacc`，从 `2aba0d7` 起，T5 文档回填，已 push）；旧施工分支 `feat/android-voice`（`06823fa`）与 `pr/android-voice`（`5c81d6c`）已归档只读，PR #1 已由上游合并〔流水 12.32–12.36〕 |
+| 分支 / 基线 | 开发基线 `main`（`fork/main`，按钮改版代码在 `5f79cc2`；本交接提交之后的最新 head 以远端为准）；功能基线 `feat/android-autoalign`（`2aba0d7`，已 push 至 `fork/feat/android-autoalign`，对上游开 PR `yangnicejin/syncwatch#2`）；本机独立分支 `feat/android-autoalign-pc-a`（`6eccacc`，从 `2aba0d7` 起，T5 文档回填，已 push）；旧施工分支 `feat/android-voice`（`06823fa`）与 `pr/android-voice`（`5c81d6c`）已归档只读，PR #1 已由上游合并〔流水 12.32–12.37〕 |
 | 状态 | 上游已合并 PR #1，语音成为上游能力（v0.6.0，versionCode 8，免耳机开麦与静音对方由上游自行实现）；T1 已验收（告警按维护者决定豁免）；T2 已验收；T3 ✅ 已验收（单机真机；分屏退出房间为已知偏差）；T3.1 自动对齐与取消耳机门控 🔶 待验收（本机 `assembleDebug` / `testDebugUnitTest` / `lintDebug` 通过，真机未验证）〔流水 12.33–12.35〕；T4 未完成验收：缺两台 Android 真机对测、延迟采样、5% 丢包、Wi-Fi→蜂窝切换与 30 分钟 soak，维护者 2026-11-13 决定边用边测〔流水 12.27〕；诊断日志当前只存在于已归档的旧分支，未进上游，是否移植待定〔流水 12.30、12.33〕 |
 | 当前占用 | 2026-12-02 本机 `D:\Study\Project\syncwatch`（`main`）与 `D:\Study\Project\syncwatch-pc-a`（`feat/android-autoalign-pc-a`）；另一台机器的分支尚未看到推送，合并前先比对 |
-| 最近刷新 | 流水 12.36（2026-12-02） |
-| 下一步 | 比对 `fork/feat/android-autoalign-pc-a` `6eccacc` 与另一台机器的分支（远端暂未看到后者新推送）；随后从含 `2aba0d7` 的构建做双机真机验收：回前台固定显示「复位 / 跟随」按钮、禁止自动播放、切出位置提示、等待选择期间不受远端快照影响、对齐后按播放不拽对方、外放开麦回声、拔插耳机、鸿蒙平板路由。本机当前无 Android 真机，真机项无法推进；同时等上游审 [PR #2](https://github.com/yangnicejin/syncwatch/pull/2)〔流水 12.35–12.36〕 |
+| 最近刷新 | 流水 12.37（2026-12-02） |
+| 下一步 | 比对 `fork/feat/android-autoalign-pc-a` `6eccacc` 与另一台机器的分支（`git ls-remote` 于 2026-12-02 仍未见后者新推送）；随后从含 `2aba0d7` 的构建做双机真机验收：回前台固定显示「复位 / 跟随」按钮、禁止自动播放、切出位置提示、等待选择期间不受远端快照影响、对齐后按播放不拽对方、外放开麦回声、拔插耳机、鸿蒙平板路由。本机当前无 Android 真机，真机项无法推进；同时等上游审 [PR #2](https://github.com/yangnicejin/syncwatch/pull/2)〔流水 12.35–12.37〕 |
 | 开放决策 | 见 §9 待定表（TLS、SDK 版本、流量阈值、机型清单等；LiveKit 服务端版本与网络已定） |
-| 已验证 | 服务器已部署 `syncwatch-livekit`，镜像 `v1.13.11`，三端口监听，公网 HTTP 200，`node_ip` 生效；T1 音频验收与停服演练通过；T2 本地与服务端副本的 token 签名/TTL/权限矩阵通过；T3 单机真机（`nubia NX799J` / Android 16）语音入房、远端 440Hz、后台本地暂停无 `pause` 广播通过；T4 手动联调（手机 + 电脑测试页）双向语音可听，拔插耳机 3 次、飞行模式恢复、切出切回通过〔流水 12.18–12.27〕；2026-11-17 诊断日志模拟器导出通过〔流水 12.30〕；2026-12-01 上游已合并 PR #1（`1c180dc`）并自行收敛（免耳机开麦、静音对方、ABI 收敛、versionCode 8），上游 `main` 为 `974d635`；自动对齐 `55678d5`、按钮改版 `2aba0d7` 在本机与 `main` `5f79cc2` 上 `assembleDebug`、`testDebugUnitTest`、`lintDebug` 均通过（功能分支 `1m 30s`；`main` `35s`），`git diff --check` 干净；本机独立分支 `bbfbda1` 在同一工作树 `--offline assembleDebug testDebugUnitTest lintDebug` → `BUILD SUCCESSFUL in 2m 32s`〔流水 12.33–12.36〕 |
+| 已验证 | 服务器已部署 `syncwatch-livekit`，镜像 `v1.13.11`，三端口监听，公网 HTTP 200，`node_ip` 生效；T1 音频验收与停服演练通过；T2 本地与服务端副本的 token 签名/TTL/权限矩阵通过；T3 单机真机（`nubia NX799J` / Android 16）语音入房、远端 440Hz、后台本地暂停无 `pause` 广播通过；T4 手动联调（手机 + 电脑测试页）双向语音可听，拔插耳机 3 次、飞行模式恢复、切出切回通过〔流水 12.18–12.27〕；2026-11-17 诊断日志模拟器导出通过〔流水 12.30〕；2026-12-01 上游已合并 PR #1（`1c180dc`）并自行收敛（免耳机开麦、静音对方、ABI 收敛、versionCode 8），上游 `main` 为 `974d635`；自动对齐 `55678d5`、按钮改版 `2aba0d7` 在本机与 `main` `5f79cc2` 上 `assembleDebug`、`testDebugUnitTest`、`lintDebug` 均通过（功能分支 `1m 30s`；`main` `35s`），`git diff --check` 干净；本机独立分支 `bbfbda1` / `6eccacc` 在同一工作树 `--offline assembleDebug testDebugUnitTest lintDebug` → `BUILD SUCCESSFUL in 2m 32s`；2026-12-02 `main` 账本 `c0d13ad..854f4b9` 已 push，`git ls-remote` 核对远端分支一致〔流水 12.33–12.37〕 |
 | 未验证 | 两台 Android 真机对测、T4 3 轮延迟样本及 p50/p95、5% 丢包、Wi-Fi→蜂窝切换、30 分钟 soak、音频码率/成本阈值、LiveKit clock skew/jitter、UDP 7882 与 TCP 7881 实际选中路径；停服窗口内未用客户端实测播放同步；分屏检测会退出房间（维护者已接受并搁置）；Windows 控制台/GUI/Android 旧客户端未实际入房（仅源码与 `tools/ctl` 兼容验证）；签发失败路径未强制触发；本机缺 `android/keystore.properties` 与 `android/keystore/`，只能 `assembleDebug`，release 签名产物未在本机复现；Windows/GUI 与服务端构建未在本机复跑（PATH 无 Go）；诊断日志的成员抽屉导出、7 天/2 MB 清理与真机双机转发未验证〔流水 12.31〕；12.35 的「复位/跟随」按钮、切出位置提示、等待选择期间不受远端快照影响、对齐后按播放不拽对方、入房不起播、外放开麦回声、耳机拔插与鸿蒙路由均未真机验证〔流水 12.35〕 |
 | 导航 | 本表 → ADR → `docs/02` → §7 当前任务行；历史见 §12；交接 skill 配置见 `AGENTS.md`「会话交接配置」 |
 
@@ -258,7 +258,7 @@ docker compose version # 服务器上需要
 ## 12. 交接流水
 
 > 每次收尾追加一条 `### 12.N — 标题`；N 连续、只增，轮转不改号。证据写在本条内：commit / PR / 构建产物 / 真机或服务器记录。
-> 历史索引（轮转后维护）：12.1–12.20 → [`docs/archive/PROGRESS-2026Q4.md`](docs/archive/PROGRESS-2026Q4.md)（2026-12-01 两次轮转；主账本保留 12.21–12.36）。
+> 历史索引（轮转后维护）：12.1–12.20 → [`docs/archive/PROGRESS-2026Q4.md`](docs/archive/PROGRESS-2026Q4.md)（2026-12-01 两次轮转；主账本现保留 12.21–12.37）。
 
 ### 12.21 — 2026-11-11 停服演练通过，T1 仅剩告警
 
@@ -445,3 +445,14 @@ docker compose version # 服务器上需要
 - 验证：`git diff --check` 干净；文档内容逐项对照 `MainActivity.kt`（`setResumeChoice` / `refreshResumeChoice` / `onStop`）与 `server/main.go` 的 `VoiceUrl` / `VoiceToken` 字段；未改代码、未改协议字段。
 - 遗留：另一台机器的分支仍未在远端出现，无法比对；真机与 CI 未完成。T5 文档需维护者确认是否还有遗漏。
 - 决策：本机后续在独立分支开发，推送后按共同基线 `2aba0d7` 与另一台机器分支比较；账本刷新只在 `main` 进行。此条为实现方收尾，T5 按 `🔶 待验收`。
+
+### 12.37 — 2026-12-02 推送账本刷新并核对远端分支
+
+- 类型：交接
+- 状态：🔶 待验收（T5 文档仍待维护者过目；本条不改变任务状态）
+- 推送：`main` `c0d13ad..854f4b9`（`docs: 刷新 12.36 推送与 README 回填状态`），已 push 至 `fork/main`。
+- 远端核对：`git ls-remote --heads fork` 显示 `feat/android-autoalign` `2aba0d7`、`feat/android-autoalign-pc-a` `6eccacc`、`feat/android-voice` `06823fa`、`main` `854f4b9`、`pr/android-voice` `5c81d6c`；没有另一台机器的新分支或新 head。
+- 设备复核：`adb devices -l` 输出仅 `List of devices attached`，本机仍无 Android 真机，T3.1 真机项与 T4 双机联调不可在本机执行。
+- 修正：§0 「分支 / 基线」不再内嵌 `main` 自身的 commit（沿 `ce09fd1` 的「消除基线自引用」规则），改为「最新 head 以远端为准」；功能分支与 `pc-a` 仍写固定基线。
+- 轮转检查：`PROGRESS.md` 约 65.0 KB，超过 60 KB 阈值；但流水仅 12.21–12.37 共 17 节，少于保留窗口 20 节，无段可切，本次不轮转。
+- 决策：另一台机器推送其分支后，以共同基线 `2aba0d7` 对比两边改动；本机不主动暂停开发，先在 `pc-a` 推进不依赖第二台机器的项。
