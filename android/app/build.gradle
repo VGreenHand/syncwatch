@@ -52,6 +52,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            ndk {
+                // 只给模拟器调试包补 x86_64；release 仍只发 arm64 + armv7。
+                abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+            }
+        }
         release {
             minifyEnabled false
             signingConfig signingConfigs.release
@@ -90,6 +96,12 @@ def readDefaultServer() {
         f.withInputStream { props.load(it) }
         def v = props.getProperty("syncwatch.server")
         if (v != null && !v.trim().isEmpty()) value = v.trim()
+    }
+    def stripped = value.replaceFirst(/^[a-zA-Z]+:\/\//, "")
+    def host = stripped.contains(":") ? stripped.split(":")[0] : stripped
+    if (host == "127.0.0.1" || host == "localhost") {
+        logger.warn("syncwatch.server=$value is a loopback address; real devices cannot reach it. " +
+            "Set syncwatch.server in android/local.properties to the phone-reachable host:port.")
     }
     return value
 }
