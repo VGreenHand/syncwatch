@@ -119,14 +119,48 @@ jobs:
             yes | "$SM" --licenses > /dev/null 2>&1 || true
             "$SM" "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
           fi
-      - name: Build debug APK
+      - name: 准备签名材料（仓库配置了 secrets 才走正式包）
+        id: sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            mkdir -p keystore
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > keystore/ci-release.jks
+            {
+              echo "storeFile=keystore/ci-release.jks"
+              echo "storePassword=$STORE_PASSWORD"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "keyPassword=$KEY_PASSWORD"
+            } > keystore.properties
+            chmod 600 keystore.properties
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::未配置 ANDROID_KEYSTORE_BASE64，本次只构建 debug 包且不放进 Release；请在本地构建签名包再补到 Release"
+          fi
+      - name: Build signed release APK
+        if: steps.sign.outputs.release == 'true'
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --console=plain
+      # debug 包只作为 CI 里的排障产物，绝不进 Release：
+      # android:debuggable + CN=Android Debug 会被手机管家判成风险应用。
+      - name: Build debug APK (fallback, not published)
+        if: steps.sign.outputs.release != 'true'
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --console=plain
       - uses: actions/upload-artifact@v4
         with:
           name: syncwatch-android
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: ignore
 
   release:
     name: 发布 Release
@@ -144,7 +178,8 @@ jobs:
           for f in $(find artifacts -type f); do
             base=$(basename "$f")
             case "$base" in
-              app-debug.apk) cp "$f" "out/syncwatch-android-${TAG}.apk" ;;
+              app-debug.apk) echo "skip debug apk (needs release signing)" ;;
+              app-release.apk) cp "$f" "out/syncwatch-android-${TAG}-release.apk" ;;
               *)             cp "$f" "out/$base" ;;
             esac
           done
@@ -157,11 +192,14 @@ jobs:
             一起看 · SyncWatch ${{ github.ref_name }}
 
             **下载哪个**
+            - `syncwatch-android-*-release.apk` —— **安卓推荐**：正式签名、非 debuggable，直接侧载
             - `syncwatch-windows-portable.zip` —— Windows 免安装包，解压双击「启动观影.bat」
             - `syncwatch-win.exe` —— 只要程序本体（需自备 mpv）
-            - `syncwatch-android-*.apk` —— 安卓安装包，Android 7.0+
             - `syncwatch-server-linux-*` —— 服务端单二进制（无 Docker 时直接用）
 
             **重要：这些包不含服务器地址。**
             首次运行前，在 exe 同目录建 `server.txt`，写入一行 `你的IP:8995`；
-            安卓端在应用表单里填服务器地址即可。
+            安卓端启动后在表单里填服务器地址即可。
+
+            APK 说明：CI 只有配置了 `ANDROID_KEYSTORE_*` secrets 才会产出正式签名包；
+            未配置时不会把 debug 包放进 Release，签名包由维护者本地构建后补传。
