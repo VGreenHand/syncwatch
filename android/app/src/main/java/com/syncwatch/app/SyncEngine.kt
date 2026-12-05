@@ -178,7 +178,7 @@ class SyncEngine(
                 rememberSnapshot(state, sanitizeSnapshotPos(pos), rate)
                 if (!syncSuspended && !awaitingResumeChoice) {
                     val target = currentSnapshotPos()
-                    if (applySnapshot(state, target, rate)) {
+                    if (applySnapshot(state, target)) {
                         // 入房不自动起播，先告诉用户当前对齐到了哪里。
                         listener.onNotice("已对齐到房间进度 ${fmt(target)}，按播放开始")
                     }
@@ -365,7 +365,7 @@ class SyncEngine(
         }
         val pos = currentSnapshotPos()
         diagnosticsAlign("auto align", pos)
-        if (applySnapshot(snapshotState, pos, snapshotRate)) {
+        if (applySnapshot(snapshotState, pos)) {
             listener.onNotice("已对齐到房间进度 ${fmt(pos)}")
         }
     }
@@ -385,7 +385,7 @@ class SyncEngine(
         diagnosticsAlign("follow", pos)
         if (snapshotState != "playing") {
             // 房间本身是暂停的，没有「正在播的进度」可跟，只对齐位置。
-            if (applySnapshot(snapshotState, pos, snapshotRate)) {
+            if (applySnapshot(snapshotState, pos)) {
                 listener.onNotice("房间已暂停，已对齐到 ${fmt(pos)}，按播放开始")
             }
             return
@@ -443,7 +443,7 @@ class SyncEngine(
         alignPending = false
         val pos = currentSnapshotPos()
         diagnosticsAlign("deferred align", pos)
-        applySnapshot(snapshotState, pos, snapshotRate)
+        applySnapshot(snapshotState, pos)
     }
 
     private fun diagnosticsAlign(tag: String, pos: Double) {
@@ -466,7 +466,7 @@ class SyncEngine(
         return (snapshotPosition + elapsed.coerceAtLeast(0.0) * snapshotRate).coerceAtLeast(0.0)
     }
 
-    private fun applySnapshot(state: String, pos: Double, rate: Float): Boolean {
+    private fun applySnapshot(state: String, pos: Double): Boolean {
         // 与 sync 分支同一道防线：明显是“读不到进度”的 0，不把本机拉回片头。
         val safePos = if (pos <= 0.05 && player.currentPos() > 5.0) player.currentPos() else pos
         suppress(600)
