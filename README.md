@@ -171,7 +171,9 @@ build.bat        :: 会把 server.txt 里的地址编译进 exe
 
 ### 3. Android 端
 
-从 [Releases](https://github.com/yangnicejin/syncwatch/releases) 下载 `syncwatch-android-*.apk` 侧载安装（Android 7.0+，需要允许"安装未知来源应用"）。
+从 [Releases](https://github.com/yangnicejin/syncwatch/releases) 下载 `syncwatch-android-*-release.apk` 侧载安装（Android 7.0+，需要允许"安装未知来源应用"）。**别下 debug 包**：debug 签名 + `android:debuggable` 会被手机管家判成风险应用，Release 里也不会放。
+
+> 从 v0.6.1 起只有正式签名包；早于 v0.6.0 的 Release APK 是 debug 包，如果装过，需要先卸载再装新包（两者签名不同）。
 
 自己编译：
 
@@ -404,7 +406,19 @@ current = position + (now - anchor) * rate      // 仅在 playing 时累加
 | Android APK | `android\build-apk.bat` → `dist\一起看-android-v0.6.1.apk` | 本地 / CI |
 | 线上部署 | `server\deploy.sh`（rsync + docker compose） | 仅本地 |
 
-**打 tag 自动发布**：推 `v0.5.1` 这类 tag 后，GitHub Actions 编译服务端（amd64 / arm64）、控制台版 Windows 包、Android APK，并在 Releases 页面建版本。**图形版不在 CI 范围内**（workflow 里没有 Node + Wails 步骤），维护者本地打包成 `syncwatch-windows-gui-<版本>.zip` 后手动附上去——这份包不含 `server.txt`。
+**打 tag 自动发布**：推 `v0.6.1` 这类 tag 后，GitHub Actions 编译服务端（amd64 / arm64）、控制台版 Windows 包、Android APK，并在 Releases 页面建版本。**图形版不在 CI 范围内**（workflow 里没有 Node + Wails 步骤），维护者本地打包成 `syncwatch-windows-gui-<版本>.zip` 后手动附上去——这份包不含 `server.txt`。
+
+Release 里有哪些资产：
+
+| 资产 | 来源 | 说明 |
+|---|---|---|
+| `syncwatch-server-linux-amd64` / `arm64` | CI | 静态二进制，`chmod +x` 直接跑 |
+| `syncwatch-win.exe` | CI | 控制台版，需自备 mpv |
+| `syncwatch-windows-portable.zip` | CI | 控制台版 + mpv + 启动脚本 |
+| `syncwatch-windows-gui-vX.Y.zip` | 维护者手动补 | 图形版（默认客户端） |
+| `syncwatch-android-vX.Y-release.apk` | CI（配了签名 secrets）或维护者本地补 | 正式签名，非 debuggable |
+
+Android 包为什么可能不是 CI 产出的：CI 需要仓库 secrets 里的签名密钥才能出正式包（`ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`）。没配时 CI 只构建 debug 包做排障、**不会放进 Release**，签名包由维护者本地用占位地址构建后补传。所有公开包都不含真实服务器地址，首次使用自己填。
 
 发版时版本号散在 7 处，漏一处就会出现"关于里显示 v0.4、包名却是 v0.5"：
 
