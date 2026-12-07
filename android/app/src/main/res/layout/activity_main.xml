@@ -756,6 +756,26 @@
                 </ScrollView>
 
                 <TextView
+                    android:id="@+id/voiceGainLabel"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:text="对方语音音量 100%"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <SeekBar
+                    android:id="@+id/voiceGainSeek"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:contentDescription="对方语音音量"
+                    android:max="200"
+                    android:progress="100"
+                    android:progressTint="@color/brand_light"
+                    android:thumbTint="@color/brand_light" />
+
+                <TextView
                     android:id="@+id/drawerServerText"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
