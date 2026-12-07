@@ -14,10 +14,10 @@
 |---|---|
 | 最后更新 | 2026-12-07 |
 | 工作线 | v0.6 Android 自动对齐与语音增强（PR #2 已由上游合并并发布 v0.6.1；内部账本在 `main`，功能施工用短分支） |
-| 分支 / 基线 | 开发基线 `main`（`e4e33fb`，其中 `c82cc82` 已合并上游 `fb63e03` / tag `v0.6.1`，`versionCode 9`；fork 特有的诊断日志与回环地址提示保留）；增量分支 `feat/android-voice-gain`（`3371a8e`，远端语音 0.5 增益，相对 `main` `+1/-1`，待真机试听）；已并入上游、可归档：`feat/android-autoalign`（`f39bf12`）、`pr/android-voice`（`5c81d6c`）；只在 fork 的旧分支：`feat/android-voice`（`06823fa`）、`feat/android-autoalign-pc-a`（`8949262`）〔流水 12.32–12.48〕 |
+| 分支 / 基线 | 开发基线 `main`（`bc518ff`，代码内容与 `e4e33fb` 相同，仅多 12.48/12.49 两条交接流水；其中 `c82cc82` 已合并上游 `fb63e03` / tag `v0.6.1`，`versionCode 9`；fork 特有的诊断日志与回环地址提示保留）；增量分支 `feat/android-voice-gain`（`3371a8e`，远端语音 0.5 增益，相对 `main` `+1/-1`，待真机试听）；已并入上游、可归档：`feat/android-autoalign`（`f39bf12`）、`pr/android-voice`（`5c81d6c`）；只在 fork 的旧分支：`feat/android-voice`（`06823fa`）、`feat/android-autoalign-pc-a`（`8949262`）〔流水 12.32–12.49〕 |
 | 状态 | 上游已合并 PR #1 与 PR #2，语音与回前台「复位 / 跟随」都是上游能力（v0.6.1，versionCode 9）；T1、T2、T3 ✅；T3.1 ✅ 已验收（依据上游合并 PR #2 并发布 v0.6.1，双机真机口径并入 T4）；诊断日志 🔶 待验收（模拟器通过、真机未验证）；语音音量平衡 🔶 待验收（方案 A 已实施，真机响度对比未做）；T4 🚧：缺两台 Android 真机对测、延迟采样、5% 丢包、Wi-Fi→蜂窝切换与 30 分钟 soak〔流水 12.46–12.47〕 |
-| 当前占用 | 2026-12-07 本机 `D:\Study\Project\syncwatch`（`main`），HEAD 为本次 `docs:` 交接提交（此前为 `e4e33fb`）；`origin/main` 与本机一致，`feat/android-voice-gain` 的 `3371a8e` 已在远端〔流水 12.46–12.48〕 |
-| 最近刷新 | 流水 12.48（2026-12-07） |
+| 当前占用 | 2026-12-07 本机 `D:\Study\Project\syncwatch`（`main`，`bc518ff`）；`fork/main` 与上游 `origin/main` 均已拉到本机、无新提交；`feat/android-voice-gain` 的 `3371a8e` 在 `fork` 远端〔流水 12.46–12.49〕 |
+| 最近刷新 | 流水 12.49（2026-12-07） |
 | 下一步 | 真机试听确认 0.5 增益是否合适（维护者若改选 A+ 滑块或 B 媒体流再调整）；补诊断日志真机两处导出与双机转发；T4 仍需两台 arm64 真机验收；维护者定夺三件对外动作：删已并入上游的 `feat/android-autoalign` / `pr/android-voice`、是否为 `feat/android-voice-gain` 向上游开 PR〔流水 12.47–12.48〕 |
 | 开放决策 | 见 §9 待定表（TLS、SDK 版本、流量阈值、机型清单、语音音量方案待真机结论等；LiveKit 服务端版本与网络已定） |
 | 已验证 | 服务器已部署 `syncwatch-livekit`（`v1.13.11`，三端口监听，公网 HTTP 200，`node_ip` 生效）；T1 音频验收与停服演练、T2 token 签名/TTL/权限矩阵、T3 单机真机（`nubia NX799J` / Android 16）语音入房与后台本地暂停通过；T4 手动联调（手机 + 电脑测试页）双向语音、拔插耳机 3 次、飞行模式恢复、切出切回通过〔流水 12.18–12.27〕；上游已合并 PR #1（`1c180dc`）与 PR #2（`b0b299b`），v0.6.1 已发布（`fb63e03`，`versionCode 9`）〔流水 12.46〕；2026-12-06 合并上游后 `assembleDebug testDebugUnitTest lintDebug` → `BUILD SUCCESSFUL in 43s`，模拟器 `emulator-5554`（Android 15 / x86_64）启动渲染正常、生成诊断日志、logcat 无 FATAL，debug APK 50,565,556 B / SHA256 `48A9318ED154B1642B59800F974B3CAE906AD560D677222121C3B951DC0E0E71`；增益分支 `assembleDebug testDebugUnitTest lintDebug` → `BUILD SUCCESSFUL in 18s`，`git diff --check` 干净〔流水 12.46–12.47〕；服务端 `go build ./...` 于 2026-12-04 在本机 Go 1.27.4 下退出码 0〔流水 12.45〕 |
@@ -539,3 +539,15 @@ docker compose version # 服务器上需要
 - 未验证：远端分支删除、合并 `feat/android-voice-gain` 与向上游开 PR 均未执行。
 - 决策：本轮只盘点与刷新账本；删分支、合分支、开 PR 属对外不可逆动作，等维护者点名后再做。
 - 轮转：主账本达 21 节，按 `ledger-rotation` 把 12.28 原文移入 `docs/archive/PROGRESS-2026Q4.md`（归档区间改为 12.1–12.28），主账本保留 12.29–12.48 共 20 节，节号未改。
+
+### 12.49 — 2026-12-07 本机拉取远端、核对基线与分支（交接）
+
+- 类型：盘点 / 交接
+- 状态：✅ 已完成（仅同步与盘点，各任务状态不变）
+- 同步：本机 `main` 原为 `f88bd80`，落后 `fork/main` 13 个提交；工作区干净，`git merge --ff-only fork/main` 快进到 `bc518ff`；现 `git rev-list --left-right --count main...fork/main` 为 `0 0`，`git status --porcelain` 为空。
+- 远端：上游 `origin/main` = `fb63e03`（tag `v0.6.1`），相对本机无新提交（`git rev-list --count main..origin/main` = 0）；`fork/main` = `bc518ff`，即 12.48 交接提交本身。上游只有 `main` 一条分支，fork 远端 6 条。
+- 分支：`feat/android-autoalign`（`f39bf12`）与 `pr/android-voice`（`5c81d6c`）已被 `origin/main` 包含，属可归档；`feat/android-voice`（`06823fa`）、`feat/android-autoalign-pc-a`（`8949262`）只在 fork；`feat/android-voice-gain`（`3371a8e`）未并入 `main`（`git merge-base --is-ancestor 3371a8e main` 退出码 1）。
+- 账本核对：本轮前 §0「最近刷新」= 12.48，等于账本最大流水号，入口节不滞后；§7 任务行与入口节一致（T1 / T2 / T3 / T3.1 / T5 ✅，T4 🚧，诊断日志 🔶，语音音量 🔶）。
+- 纠错：12.48 记的「`origin/main` 为 `e4e33fb`」按本机 remote 命名应属 `fork/main`；上游 `origin/main` 当时与现在都是 `fb63e03`。12.48「当前占用」称本机 HEAD 即交接提交，但本机 checkout 当时是 `f88bd80`（落后 13），该轮收尾应在另一台机器或工作区完成。12.48 原文不改，以本条为准。
+- 未验证：未重跑构建（本轮无代码改动，`bc518ff` 相对 `e4e33fb` 只改 `PROGRESS.md` 与归档文件）；未删远端分支、未合 `feat/android-voice-gain`、未开 PR（对外动作等维护者点名）。
+- 轮转：按 AGENTS「阶段切换收尾才检查 ledger-rotation」，本轮是任务级收尾不轮转；主账本现 21 节、80,426 B，仍高于 60 KB 阈值，下次阶段切换时从 12.29 起切最老段。
