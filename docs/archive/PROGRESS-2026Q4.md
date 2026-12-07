@@ -1,6 +1,6 @@
 > **[历史流水]** 记录当时做了什么，可查证；开工依据见主账本与文档权威图。
 
-## 12. 交接流水（归档：12.1–12.27）
+## 12. 交接流水（归档：12.1–12.28）
 
 ### 12.21 — 2026-11-11 停服演练通过，T1 仅剩告警
 
@@ -227,4 +227,13 @@
 - 证据：`android/build-apk.bat` 构建成功，产物 `dist/一起看-android-v0.5.2-ui.apk`；服务端容器重建后 health 返回 `{"status":"ok","rooms":1}`，启动日志确认语音 token 配置启用；用户于 2026-11-13 回报语音、耳机、飞行模式重连与切后台复测结果；修复提交 `c5e8a77` 已 push 至 `fork/feat/android-voice`。
 - 遗留：第二端为电脑浏览器测试页，ADR 要求的两台 Android 真机对测未执行；每次耳机断开/恢复仍有瞬态声音闪烁；T4 3 轮延迟样本、5% 丢包、Wi-Fi 到蜂窝切换、30 分钟 soak、码率/成本阈值、clock skew/jitter 与 UDP/TCP 实际路径未验证。
 - 决策：维护者 2026-11-13 决定暂不做长时间测试，直接投入使用并边用边测；T4 保持 🚧，长时/丢包/延迟项不阻塞当前试用。
+
+### 12.28 — 2026-11-16 建立干净公开分支并开 Draft PR
+
+- 类型：协作 / 交付
+- 状态：✅ 已完成（PR 审查与合并待上游维护者）
+- 内容：按维护者要求新建 `pr/android-voice`，以 `origin/main` 为基线，只取语音代码与必要文档；排除 `AGENTS.md`、`.agents/`、`PROGRESS.md`、`GLOSSARY.md`。公开分支按文档、服务端、Android、LiveKit 部署拆为 4 个提交，并去掉公开文档中指向内部账本的两处引用。上游 `main` 期间前进到 `4e0ba3e`（Android release 正式签名），已合并进 PR 分支；语音权限仍只新增 `RECORD_AUDIO`，`singleTask` 保留。已向 `yangnicejin/syncwatch:main` 创建 Draft PR `#1`，head 为 `VGreenHand:pr/android-voice`。
+- 证据：PR `https://github.com/yangnicejin/syncwatch/pull/1`，`draft=true`；分支 `fork/pr/android-voice` 基于 `4e0ba3e`；`git grep` 确认公开分支无真实服务器地址；25 个公开文件、变更 `+1543/-34`；合并上游后临时目录 `assembleDebug` 构建成功（`BUILD SUCCESSFUL in 34s`）；此前 release 构建在本机因缺 `android/keystore.properties`/`android/keystore/syncwatch-release.jks` 未通过，属预期的不入库签名材料。
+- 遗留：T4 未验收项不变（两台 Android 真机、延迟、丢包、网络切换、soak）；本机 PATH 无 Go，服务端与 Windows/GUI 构建未复跑。
+- 决策：维护者 2026-11-16 同意先建 PR 版本，未验收部分不阻塞试用；PR 先保持 Draft，由上游维护者审查后合并；内部施工继续在 `feat/android-voice`，公开分支手动同步。地址隐藏采用「仓库只放 `.example` 模板、真实值留在 git-ignored 的 `android/local.properties` / `server/.env` / `server/deploy.env` / `voice/.env`」；Android 构建读取 `syncwatch.server`，服务端与 LiveKit 读取环境变量。另在本地补齐 `android/local.properties`（模板值），未改动真实服务器配置。维护者当天确认只有本机在推送，授权重写 `feat/android-voice` 历史；已把旧账本中的公网地址替换为 `<公网IP>`，备份分支 `backup/feat-android-voice-pre-scrub` 保留在本机，force-push 后远端历史扫描 0 命中。
 

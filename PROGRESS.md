@@ -8,17 +8,17 @@
 ## 0. 会话入口
 
 > 路由器：只存指针与唯一值；动态值标〔流水 12.N〕。落后于最新流水时以流水为准，只报告不擅改。
-> 12.1–12.27 已轮转到 [`docs/archive/PROGRESS-2026Q4.md`](docs/archive/PROGRESS-2026Q4.md)，本表引用这些节号时按该文件查。
+> 12.1–12.28 已轮转到 [`docs/archive/PROGRESS-2026Q4.md`](docs/archive/PROGRESS-2026Q4.md)，本表引用这些节号时按该文件查。
 
 | 项 | 值 |
 |---|---|
-| 最后更新 | 2026-12-06 |
+| 最后更新 | 2026-12-07 |
 | 工作线 | v0.6 Android 自动对齐与语音增强（PR #2 已由上游合并并发布 v0.6.1；内部账本在 `main`，功能施工用短分支） |
-| 分支 / 基线 | 开发基线 `main`（`c82cc82`，已合并上游 `fb63e03` / tag `v0.6.1`，`versionCode 9`；fork 特有的诊断日志与回环地址提示保留）；增量分支 `feat/android-voice-gain`（`3371a8e`，远端语音 0.5 增益，待真机试听）；`feat/android-autoalign`（`f39bf12`）已随 PR #2 并入上游，不再推进；旧分支 `feat/android-voice`（`06823fa`）、`pr/android-voice`（`5c81d6c`）、`feat/android-autoalign-pc-a`（`8949262`）只读归档〔流水 12.32–12.47〕 |
+| 分支 / 基线 | 开发基线 `main`（`e4e33fb`，其中 `c82cc82` 已合并上游 `fb63e03` / tag `v0.6.1`，`versionCode 9`；fork 特有的诊断日志与回环地址提示保留）；增量分支 `feat/android-voice-gain`（`3371a8e`，远端语音 0.5 增益，相对 `main` `+1/-1`，待真机试听）；已并入上游、可归档：`feat/android-autoalign`（`f39bf12`）、`pr/android-voice`（`5c81d6c`）；只在 fork 的旧分支：`feat/android-voice`（`06823fa`）、`feat/android-autoalign-pc-a`（`8949262`）〔流水 12.32–12.48〕 |
 | 状态 | 上游已合并 PR #1 与 PR #2，语音与回前台「复位 / 跟随」都是上游能力（v0.6.1，versionCode 9）；T1、T2、T3 ✅；T3.1 ✅ 已验收（依据上游合并 PR #2 并发布 v0.6.1，双机真机口径并入 T4）；诊断日志 🔶 待验收（模拟器通过、真机未验证）；语音音量平衡 🔶 待验收（方案 A 已实施，真机响度对比未做）；T4 🚧：缺两台 Android 真机对测、延迟采样、5% 丢包、Wi-Fi→蜂窝切换与 30 分钟 soak〔流水 12.46–12.47〕 |
-| 当前占用 | 2026-12-06 本机 `D:\Study\Project\syncwatch`（`main`），HEAD 为本次 `docs:` 交接提交；`feat/android-voice-gain` 的 `3371a8e` 与合并提交 `c82cc82` 均已推送 `origin`〔流水 12.46–12.47〕 |
-| 最近刷新 | 流水 12.47（2026-12-06） |
-| 下一步 | 真机试听确认 0.5 增益是否合适（维护者若改选 A+ 滑块或 B 媒体流再调整）；补诊断日志真机两处导出与双机转发；T4 仍需两台 arm64 真机验收；`feat/android-voice-gain` 是否向上游开 PR 由维护者决定〔流水 12.47〕 |
+| 当前占用 | 2026-12-07 本机 `D:\Study\Project\syncwatch`（`main`），HEAD 为本次 `docs:` 交接提交（此前为 `e4e33fb`）；`origin/main` 与本机一致，`feat/android-voice-gain` 的 `3371a8e` 已在远端〔流水 12.46–12.48〕 |
+| 最近刷新 | 流水 12.48（2026-12-07） |
+| 下一步 | 真机试听确认 0.5 增益是否合适（维护者若改选 A+ 滑块或 B 媒体流再调整）；补诊断日志真机两处导出与双机转发；T4 仍需两台 arm64 真机验收；维护者定夺三件对外动作：删已并入上游的 `feat/android-autoalign` / `pr/android-voice`、是否为 `feat/android-voice-gain` 向上游开 PR〔流水 12.47–12.48〕 |
 | 开放决策 | 见 §9 待定表（TLS、SDK 版本、流量阈值、机型清单、语音音量方案待真机结论等；LiveKit 服务端版本与网络已定） |
 | 已验证 | 服务器已部署 `syncwatch-livekit`（`v1.13.11`，三端口监听，公网 HTTP 200，`node_ip` 生效）；T1 音频验收与停服演练、T2 token 签名/TTL/权限矩阵、T3 单机真机（`nubia NX799J` / Android 16）语音入房与后台本地暂停通过；T4 手动联调（手机 + 电脑测试页）双向语音、拔插耳机 3 次、飞行模式恢复、切出切回通过〔流水 12.18–12.27〕；上游已合并 PR #1（`1c180dc`）与 PR #2（`b0b299b`），v0.6.1 已发布（`fb63e03`，`versionCode 9`）〔流水 12.46〕；2026-12-06 合并上游后 `assembleDebug testDebugUnitTest lintDebug` → `BUILD SUCCESSFUL in 43s`，模拟器 `emulator-5554`（Android 15 / x86_64）启动渲染正常、生成诊断日志、logcat 无 FATAL，debug APK 50,565,556 B / SHA256 `48A9318ED154B1642B59800F974B3CAE906AD560D677222121C3B951DC0E0E71`；增益分支 `assembleDebug testDebugUnitTest lintDebug` → `BUILD SUCCESSFUL in 18s`，`git diff --check` 干净〔流水 12.46–12.47〕；服务端 `go build ./...` 于 2026-12-04 在本机 Go 1.27.4 下退出码 0〔流水 12.45〕 |
 | 未验证 | 两台 Android 真机对测、T4 3 轮延迟样本及 p50/p95、5% 丢包、Wi-Fi→蜂窝切换、30 分钟 soak、音频码率/成本阈值、LiveKit clock skew/jitter、UDP 7882 实际路径；停服窗口内未用客户端实测播放同步；分屏检测会退出房间（维护者已接受并搁置）；Windows 控制台/GUI 未实际入房；签发失败路径未强制触发；本机缺 `android/keystore.properties` 与 `android/keystore/`，release 签名包未构建；诊断日志真机两处导出与双机转发、7 天/2 MB 清理上限；「复位/跟随」按钮与切出位置提示只在模拟器 + 脚本第二端验证；语音 0.5 增益的真机响度对比、通话音量流与媒体流双流结论、蓝牙/耳机路由表现；外放开麦回声、耳机拔插与鸿蒙路由〔流水 12.35–12.47〕 |
@@ -260,18 +260,9 @@ docker compose version # 服务器上需要
 
 ## 12. 交接流水
 
-> 历史索引：12.1–12.27 → [`docs/archive/PROGRESS-2026Q4.md`](docs/archive/PROGRESS-2026Q4.md)（2026-12-01 两次轮转 + 2026-12-04、2026-12-06 各一次；主账本现保留 12.28–12.47 共 20 节）。节号连续，轮转不改号。
+> 历史索引：12.1–12.28 → [`docs/archive/PROGRESS-2026Q4.md`](docs/archive/PROGRESS-2026Q4.md)（2026-12-01 两次轮转 + 2026-12-04、2026-12-06、2026-12-07 各一次；主账本现保留 12.29–12.48 共 20 节）。节号连续，轮转不改号。
 
 > 每次收尾追加一条 `### 12.N — 标题`；N 连续、只增，轮转不改号。证据写在本条内：commit / PR / 构建产物 / 真机或服务器记录。
-
-### 12.28 — 2026-11-16 建立干净公开分支并开 Draft PR
-
-- 类型：协作 / 交付
-- 状态：✅ 已完成（PR 审查与合并待上游维护者）
-- 内容：按维护者要求新建 `pr/android-voice`，以 `origin/main` 为基线，只取语音代码与必要文档；排除 `AGENTS.md`、`.agents/`、`PROGRESS.md`、`GLOSSARY.md`。公开分支按文档、服务端、Android、LiveKit 部署拆为 4 个提交，并去掉公开文档中指向内部账本的两处引用。上游 `main` 期间前进到 `4e0ba3e`（Android release 正式签名），已合并进 PR 分支；语音权限仍只新增 `RECORD_AUDIO`，`singleTask` 保留。已向 `yangnicejin/syncwatch:main` 创建 Draft PR `#1`，head 为 `VGreenHand:pr/android-voice`。
-- 证据：PR `https://github.com/yangnicejin/syncwatch/pull/1`，`draft=true`；分支 `fork/pr/android-voice` 基于 `4e0ba3e`；`git grep` 确认公开分支无真实服务器地址；25 个公开文件、变更 `+1543/-34`；合并上游后临时目录 `assembleDebug` 构建成功（`BUILD SUCCESSFUL in 34s`）；此前 release 构建在本机因缺 `android/keystore.properties`/`android/keystore/syncwatch-release.jks` 未通过，属预期的不入库签名材料。
-- 遗留：T4 未验收项不变（两台 Android 真机、延迟、丢包、网络切换、soak）；本机 PATH 无 Go，服务端与 Windows/GUI 构建未复跑。
-- 决策：维护者 2026-11-16 同意先建 PR 版本，未验收部分不阻塞试用；PR 先保持 Draft，由上游维护者审查后合并；内部施工继续在 `feat/android-voice`，公开分支手动同步。地址隐藏采用「仓库只放 `.example` 模板、真实值留在 git-ignored 的 `android/local.properties` / `server/.env` / `server/deploy.env` / `voice/.env`」；Android 构建读取 `syncwatch.server`，服务端与 LiveKit 读取环境变量。另在本地补齐 `android/local.properties`（模板值），未改动真实服务器配置。维护者当天确认只有本机在推送，授权重写 `feat/android-voice` 历史；已把旧账本中的公网地址替换为 `<公网IP>`，备份分支 `backup/feat-android-voice-pre-scrub` 保留在本机，force-push 后远端历史扫描 0 命中。
 
 ### 12.29 — 2026-11-17 诊断日志设计确认
 
@@ -537,3 +528,14 @@ docker compose version # 服务器上需要
 - 遗留：真机试听一次并记录结论；维护者过目文档口径；若最终要滑块（A+）或改 `MediaAudioType`（B），另开任务。
 - 决策：维护者 2026-12-04 曾选择暂停该问题，本轮续作按 §9 推荐方案 A 先行实施（改动最小、保留通话路由与 AEC）并标 🔶，真机结论出来前不作为已验收；若维护者改选 A+ / B 再调整。
 - 轮转：本轮收尾后主账本达 22 节，按 `ledger-rotation` 把 12.26、12.27 原文移入 `docs/archive/PROGRESS-2026Q4.md`（归档区间改为 12.1–12.27），主账本保留 12.28–12.47 共 20 节，节号未改；文件 78 KB 仍高于 60 KB 阈值，但节数已到 20 节窗口上限、无段可再切。
+
+### 12.48 — 2026-12-07 远端与分支盘点（交接）
+
+- 类型：审计 / 交接
+- 状态：✅ 已完成（仅盘点与账本刷新，任务状态不变）
+- 远端：`git fetch --all --prune --tags` 后 `origin/main` 为 `e4e33fb`，与本地 `main` 0/0 一致；`upstream/main` 仍为 `fb63e03`（v0.6.1），无新提交、无新 tag（最新 tag 仍是 `v0.6.1`）；`git status --porcelain` 为空。
+- 分支：`git ls-remote --heads origin` 返回 6 条。`feat/android-autoalign`（`f39bf12`）与 `pr/android-voice`（`5c81d6c`）经 `git merge-base --is-ancestor` 判定同时被 `upstream/main` 与 `origin/main` 包含，属可归档；`feat/android-voice`（`06823fa`）、`feat/android-autoalign-pc-a`（`8949262`）只在 fork、不在任何主线（后者的过期快照修复已以补丁形式经 `f39bf12` 进上游，提交本身未进主线）；`feat/android-voice-gain`（`3371a8e`）相对 `origin/main` 为 `+1/-1`（多 1 个提交：3 文件 +10/−5；少账本提交 `e4e33fb`），既未并入 `main` 也未进上游。
+- 工具限制：本机无 `gh` CLI，PR 状态只能由 git 关系推断（PR #1 已在 `1c180dc` 合并、PR #2 已在 `b0b299b` 合并），未调用 GitHub API 核对页面状态。
+- 未验证：远端分支删除、合并 `feat/android-voice-gain` 与向上游开 PR 均未执行。
+- 决策：本轮只盘点与刷新账本；删分支、合分支、开 PR 属对外不可逆动作，等维护者点名后再做。
+- 轮转：主账本达 21 节，按 `ledger-rotation` 把 12.28 原文移入 `docs/archive/PROGRESS-2026Q4.md`（归档区间改为 12.1–12.28），主账本保留 12.29–12.48 共 20 节，节号未改。
