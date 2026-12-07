@@ -14,10 +14,10 @@
 |---|---|
 | 最后更新 | 2026-12-07 |
 | 工作线 | v0.6 Android 自动对齐与语音增强（PR #2 已由上游合并并发布 v0.6.1；内部账本在 `main`，功能施工用短分支） |
-| 分支 / 基线 | 开发基线 `main`（`3585a67`，代码内容与 `e4e33fb` 相同，仅多 12.48–12.50 三条交接流水；其中 `c82cc82` 已合并上游 `fb63e03` / tag `v0.6.1`，`versionCode 9`；fork 特有的诊断日志与回环地址提示保留）；增量分支 `feat/android-voice-volume`（`c2618b7`，基于上游 `fb63e03`：成员面板「对方语音音量」滑杆 0–200%、默认 100%，已推 `fork`，未并入 `main`，待真机试听）；已被它取代、可删：`feat/android-voice-gain`（`3371a8e`，固定 0.5 增益）；已并入上游、可归档：`feat/android-autoalign`（`f39bf12`）、`pr/android-voice`（`5c81d6c`）；只在 fork 的旧分支：`feat/android-voice`（`06823fa`）、`feat/android-autoalign-pc-a`（`8949262`）〔流水 12.32–12.50〕 |
+| 分支 / 基线 | 开发基线 `main`（`9d6bda8`，代码内容与 `e4e33fb` 相同，`9d6bda8` 上多 12.48–12.50 三条交接流水、本条 12.51 随本次提交落在 `main`；其中 `c82cc82` 已合并上游 `fb63e03` / tag `v0.6.1`，`versionCode 9`；fork 特有的诊断日志与回环地址提示保留）；增量分支 `feat/android-voice-volume`（`c2618b7`，基于上游 `fb63e03`：成员面板「对方语音音量」滑杆 0–200%、默认 100%，已推 `fork`，未并入 `main`，待真机试听）；已被它取代、可删：`feat/android-voice-gain`（`3371a8e`，固定 0.5 增益）；已并入上游、可归档：`feat/android-autoalign`（`f39bf12`）、`pr/android-voice`（`5c81d6c`）；只在 fork 的旧分支：`feat/android-voice`（`06823fa`）、`feat/android-autoalign-pc-a`（`8949262`）〔流水 12.32–12.51〕 |
 | 状态 | 上游已合并 PR #1 与 PR #2，语音与回前台「复位 / 跟随」都是上游能力（v0.6.1，versionCode 9）；T1、T2、T3 ✅；T3.1 ✅ 已验收（依据上游合并 PR #2 并发布 v0.6.1，双机真机口径并入 T4）；诊断日志 🔶 待验收（模拟器通过、真机未验证）；语音音量平衡 🔶 待验收（按维护者 2026-12-07 决定改为成员面板可调滑杆，0–200% 默认 100%，真机听感未验证）；T4 🚧：缺两台 Android 真机对测、延迟采样、5% 丢包、Wi-Fi→蜂窝切换与 30 分钟 soak〔流水 12.46–12.50〕 |
-| 当前占用 | 2026-12-07 本机两处工作区：`D:\Study\Project\syncwatch`（`main`，`3585a67`）与 `D:\Study\Project\syncwatch-voice-volume`（`feat/android-voice-volume`，`c2618b7`，已推 `fork`）；`fork/main` 与上游 `origin/main` 均无新提交〔流水 12.49–12.50〕 |
-| 最近刷新 | 流水 12.50（2026-12-07） |
+| 当前占用 | 2026-12-07 本机两处工作区：`D:\Study\Project\syncwatch`（`main`，`9d6bda8`）与 `D:\Study\Project\syncwatch-voice-volume`（`feat/android-voice-volume`，`c2618b7`，upstream 已改指 `fork` 同名分支）；`fork/main` 与上游 `origin/main` 均无新提交〔流水 12.49–12.51〕 |
+| 最近刷新 | 流水 12.51（2026-12-07） |
 | 下一步 | 真机装 `feat/android-voice-volume` 的 debug 包试听「对方语音音量」滑杆并记录听感；维护者定夺是否合入 `main` 或向上游开 PR；补诊断日志真机两处导出与双机转发；T4 仍需两台 arm64 真机验收；对外动作仍待点名：删已并入上游的 `feat/android-autoalign` / `pr/android-voice`、删被取代的 `feat/android-voice-gain`〔流水 12.48–12.50〕 |
 | 开放决策 | 见 §9 待定表（TLS、SDK 版本、流量阈值、机型清单、语音音量方案待真机结论等；LiveKit 服务端版本与网络已定） |
 | 已验证 | 服务器已部署 `syncwatch-livekit`（`v1.13.11`，三端口监听，公网 HTTP 200，`node_ip` 生效）；T1 音频验收与停服演练、T2 token 签名/TTL/权限矩阵、T3 单机真机（`nubia NX799J` / Android 16）语音入房与后台本地暂停通过；T4 手动联调（手机 + 电脑测试页）双向语音、拔插耳机 3 次、飞行模式恢复、切出切回通过〔流水 12.18–12.27〕；上游已合并 PR #1（`1c180dc`）与 PR #2（`b0b299b`），v0.6.1 已发布（`fb63e03`，`versionCode 9`）〔流水 12.46〕；2026-12-06 合并上游后 `assembleDebug testDebugUnitTest lintDebug` → `BUILD SUCCESSFUL in 43s`，模拟器 `emulator-5554`（Android 15 / x86_64）启动渲染正常、生成诊断日志、logcat 无 FATAL，debug APK 50,565,556 B / SHA256 `48A9318ED154B1642B59800F974B3CAE906AD560D677222121C3B951DC0E0E71`；增益分支 `assembleDebug testDebugUnitTest lintDebug` → `BUILD SUCCESSFUL in 18s`，`git diff --check` 干净〔流水 12.46–12.47〕；音量滑杆分支 `assembleDebug testDebugUnitTest lintDebug` → `BUILD SUCCESSFUL in 2m50s`（55 个任务、29 执行），debug APK 32,190,105 B / SHA256 `BA7C26C5ACE5C660828128CA004857D9B544DE7F1ECF6DB84E6B94A28D3B0E08`，`git diff --check` 干净〔流水 12.50〕；服务端 `go build ./...` 于 2026-12-04 在本机 Go 1.27.4 下退出码 0〔流水 12.45〕 |
@@ -565,3 +565,15 @@ docker compose version # 服务器上需要
 - 注意：分支基于 `origin/main`，与 12.44 的诊断日志插桩集中在同一批文件，日后并入 `main` 预计需解冲突；若决定合入，先 rebase 到 `main` 再重验。
 - 遗留：真机试听一次并写结论；维护者定夺是否合入 `main`、是否向上游开 PR、是否删 `feat/android-voice-gain`。
 - 轮转：任务级收尾不轮转（AGENTS：阶段切换才检查）；主账本现 22 节、约 82 KB，仍高于 60 KB 阈值，下次阶段切换从 12.29 起切。
+
+### 12.51 — 2026-12-07 会话收尾：代理、分支跟踪与远端核对
+
+- 类型：交接 / 环境
+- 状态：✅ 已完成（各任务状态不变）
+- 代理：本机直连 `github.com:443` 超时（HTTP 探测 200，git 的 libcurl 连不上）。12.49 收尾提交时 post-commit 自动推送失败、提交留在本地；按维护者同意写入仓库级 `http.proxy=http://127.0.0.1:7897` 后 `git push` 与 `git ls-remote` 恢复正常。设置只在 `.git/config`，随本仓库（含 worktree）生效；代理关闭时需 `git config --local --unset http.proxy` 或先启动代理。
+- 分支跟踪：`feat/android-voice-volume` 建分支时以 `origin/main` 为 upstream，post-commit 钩子会把后续提交推到上游仓库；已改为跟踪 `fork/feat/android-voice-volume`。
+- 远端核对：`fork/main` = `9d6bda8`、`fork/feat/android-voice-volume` = `c2618b7`，与本机一致；上游 `origin/main` = `fb63e03`（tag `v0.6.1`），无新提交、无新 tag，GitHub API 查到的 PR 仍只有已合并的 #1/#2；fork 的 PR 列表为空。
+- 工作区：`D:\Study\Project\syncwatch`（`main`）与 `D:\Study\Project\syncwatch-voice-volume`（滑杆分支，APK 与构建产物在此）均 `git status` 干净；`C:/Users/x/.codex/worktrees/android-autoalign-resume-choice/syncwatch`（`feat/android-autoalign`）与 `D:/Study/Project/syncwatch-pc-a`（`feat/android-autoalign-pc-a`）两处旧工作区未动。
+- 账本核对：本次刷新前 §0「最近刷新」与最大流水号一致；§7 的诊断日志、语音音量平衡、T4 三行与入口节一致；README 与 `docs/` 无状态副本。
+- 未验证：真机听感仍是 12.50 记录的口径；代理断开后的恢复步骤只在本机走过一次。
+- 轮转：23 节、约 84 KB，按 AGENTS 等阶段切换再切。
