@@ -36,6 +36,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -110,6 +111,8 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private lateinit var drawerSubtitle: TextView
     private lateinit var drawerMembersList: LinearLayout
     private lateinit var drawerServerText: TextView
+    private lateinit var voiceGainLabel: TextView
+    private lateinit var voiceGainSeek: SeekBar
     private lateinit var btnCloseDrawer: ImageButton
     private lateinit var connectingOverlay: View
     private lateinit var connectingText: TextView
@@ -134,6 +137,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private var voiceToken = ""
     private var hadHeadsetOutput = false
     private var voiceMuted = false
+    private var voiceGainPct = 100
 
     private var fileUri: Uri? = null
     private var fileName = ""
@@ -289,6 +293,9 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         etServer.setText(cfg.getString("server", BuildConfig.DEFAULT_SERVER))
         etName.setText(cfg.getString("name", ""))
         etRoom.setText(cfg.getString("room", ""))
+        val savedVoiceGain = cfg.getInt("voiceGainPct", 100)
+        voiceGainSeek.progress = savedVoiceGain
+        applyVoiceGain(savedVoiceGain, persist = false)
 
         gestureController = PlayerGestureController(this, gestureLayer, this)
         playerControl.listener = this
@@ -367,6 +374,8 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         drawerSubtitle = findViewById(R.id.drawerSubtitle)
         drawerMembersList = findViewById(R.id.drawerMembersList)
         drawerServerText = findViewById(R.id.drawerServerText)
+        voiceGainLabel = findViewById(R.id.voiceGainLabel)
+        voiceGainSeek = findViewById(R.id.voiceGainSeek)
         btnCloseDrawer = findViewById(R.id.btnCloseDrawer)
         connectingOverlay = findViewById(R.id.connectingOverlay)
         connectingText = findViewById(R.id.connectingText)
@@ -391,6 +400,15 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         drawerScrim.setOnClickListener { closeMembersDrawer() }
         btnCopyRoom.setOnClickListener { copyRoomCode() }
         roomCodeText.setOnClickListener { copyRoomCode() }
+        voiceGainSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) applyVoiceGain(progress, persist = true)
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
     }
 
     private fun bindBackNavigation() {
@@ -869,7 +887,15 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         val client = voiceClient ?: VoiceClient(this).also { voiceClient = it }
         // 重连后沿用本机静音状态，避免恢复连接时对方声音突然外放。
         client.setRemoteAudioMuted(voiceMuted)
+        client.setRemoteGain(voiceGainPct / 100.0)
         client.connect(voiceUrl, voiceToken, voiceListener)
+    }
+
+    private fun applyVoiceGain(progress: Int, persist: Boolean) {
+        voiceGainPct = progress.coerceIn(0, VoiceClient.MAX_GAIN_PCT)
+        voiceGainLabel.text = "对方语音音量 $voiceGainPct%"
+        voiceClient?.setRemoteGain(voiceGainPct / 100.0)
+        if (persist) cfg.edit().putInt("voiceGainPct", voiceGainPct).apply()
     }
 
     private fun toggleVoiceMic() {
