@@ -295,7 +295,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         etRoom.setText(cfg.getString("room", ""))
         val savedVoiceGain = cfg.getInt("voiceGainPct", 100)
         voiceGainSeek.progress = savedVoiceGain
-        applyVoiceGain(savedVoiceGain, persist = false)
+        applyVoiceGain(savedVoiceGain)
 
         gestureController = PlayerGestureController(this, gestureLayer, this)
         playerControl.listener = this
@@ -402,12 +402,15 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         roomCodeText.setOnClickListener { copyRoomCode() }
         voiceGainSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) applyVoiceGain(progress, persist = true)
+                if (fromUser) applyVoiceGain(progress)
             }
 
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
 
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                // 拖动结束才落盘：以前每动 1% 都写一次 SharedPreferences，拖到底会写上百次。
+                cfg.edit().putInt("voiceGainPct", voiceGainPct).apply()
+            }
         })
     }
 
@@ -891,11 +894,10 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         client.connect(voiceUrl, voiceToken, voiceListener)
     }
 
-    private fun applyVoiceGain(progress: Int, persist: Boolean) {
+    private fun applyVoiceGain(progress: Int) {
         voiceGainPct = progress.coerceIn(0, VoiceClient.MAX_GAIN_PCT)
         voiceGainLabel.text = "对方语音音量 $voiceGainPct%"
         voiceClient?.setRemoteGain(voiceGainPct / 100.0)
-        if (persist) cfg.edit().putInt("voiceGainPct", voiceGainPct).apply()
     }
 
     private fun toggleVoiceMic() {
@@ -953,6 +955,10 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         playerControl.setVoiceVisible(voiceEnabled)
         playerControl.setMicOn(micOn)
         playerControl.setRemoteMuted(voiceMuted)
+        // 没有语音时滑杆不该出现，否则调了也没有任何效果。
+        val gainVisibility = if (voiceEnabled) View.VISIBLE else View.GONE
+        voiceGainLabel.visibility = gainVisibility
+        voiceGainSeek.visibility = gainVisibility
     }
 
     private fun hasHeadsetOutput(): Boolean = try {

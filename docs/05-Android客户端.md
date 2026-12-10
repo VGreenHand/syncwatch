@@ -2,7 +2,7 @@
 
 Kotlin + Media3(ExoPlayer) + OkHttp WebSocket，minSdk 24（Android 7.0+），仅 APK 侧载分发。
 
-> 当前版本 **0.6.1**（versionCode 9）：在 0.5.2-ui 的界面/手势之上，增加可选内置语音（免耳机、可静音对方）与「回前台复位 / 跟随」二选一。
+> 当前版本 **0.6.2**（versionCode 10）：在 0.5.2-ui 的界面/手势之上，增加可选内置语音（免耳机、可静音对方、对方语音音量 0–200% 可调）与「回前台复位 / 跟随」二选一。
 > 服务端与同步协议未变，可以和 v0.5.1 的 Windows 客户端直接互通。
 
 ## 安装
@@ -118,7 +118,7 @@ build-apk.bat
 1. 按 `JAVA_HOME` → `F:\android-tools\jdk17*` 顺序自动找 JDK 17；
 2. 按 `ANDROID_HOME` → `F:\android-tools\sdk` 找 SDK，并写入临时 `local.properties`；
 3. **把工程复制到纯 ASCII 路径**（`%TEMP%\syncwatch-android-build`）再编译 —— AGP 不接受含中文的项目路径，这是踩过的坑；
-4. 产物拷到 `dist\一起看-android-v0.6.1.apk`（release 签名，可直接侧载）。
+4. 产物拷到 `dist\一起看-android-v0.6.2.apk`（release 签名，可直接侧载）。
 
 ### 单元测试
 
