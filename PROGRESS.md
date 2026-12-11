@@ -14,11 +14,11 @@
 |---|---|
 | 最后更新 | 2026-12-11 |
 | 工作线 | v0.6 Android 自动对齐与语音增强（PR #3 已于 2026-12-10 由上游合并并更新至 v0.6.2；内部账本在 `main`，功能施工用短分支）〔流水 12.46、12.53〕 |
-| 分支 / 基线 | 开发基线 `main`（`207edcb` 合并上游 `06cac57` / `v0.6.2`，`versionCode 10`；fork 特有的诊断日志与回环地址提示保留，本条 12.53 随本次提交落在 `main` 并推 `fork/main`）；已并入上游、可归档：`feat/android-voice-volume`（`c2618b7`，PR #3 已合并，含 worktree `syncwatch-voice-volume`）、`feat/android-autoalign`（`f39bf12`）、`pr/android-voice`（`5c81d6c`）；已被取代、可删：`feat/android-voice-gain`（`3371a8e`，固定 0.5 增益）；只在 fork 的旧分支：`feat/android-voice`（`06823fa`）、`feat/android-autoalign-pc-a`（`8949262`）〔流水 12.32–12.53〕 |
+| 分支 / 基线 | 开发基线 `main`（`207edcb` 合并上游 `06cac57` / `v0.6.2`，`versionCode 10`；fork 特有的诊断日志与回环地址提示保留，本条 12.54 随本次提交落在 `main` 并推 `fork/main`）；已清理已并入上游与被取代分支（`feat/android-voice-volume` 及其 worktree、`feat/android-autoalign`、`pr/android-voice`、`feat/android-voice-gain`）；只在 `fork` 保留的历史分支：`feat/android-voice`（`06823fa`）、`feat/android-autoalign-pc-a`（`8949262`）〔流水 12.32–12.54〕 |
 | 状态 | 上游已合并 PR #1、PR #2 与 PR #3（`06cac57`，`v0.6.2`，`versionCode 10`），语音、回前台「复位 / 跟随」与对方语音音量滑杆均已是上游能力；T1、T2、T3 ✅；T3.1 ✅ 已验收（依据上游合并 PR #2 并发布 v0.6.1，双机真机口径并入 T4）；诊断日志 🔶 待验收（模拟器通过、真机未验证）；语音音量平衡 ✅ 已验收（成员面板 0–200% 滑杆，2026-12-09 红魔 NX799J + MuMu V2284A 联机验收，PR #3 已合并）；T4 🚧：缺两台 Android 真机对测、延迟采样、5% 丢包、Wi-Fi→蜂窝切换与 30 分钟 soak〔流水 12.46–12.53〕 |
 | 当前占用 | 2026-12-11 本地完成上游 `v0.6.2`（`06cac57`）合并与 `fork/main` 同步，无未提交改动〔流水 12.53〕 |
-| 最近刷新 | 流水 12.53（2026-12-11） |
-| 下一步 | 补诊断日志真机两处导出与双机转发；T4 仍需两台 arm64 真机做延迟 / 丢包 / 切换 / 30 分钟 soak；对外动作仍待点名：删已并入上游的 `feat/android-voice-volume`（及其 worktree）、`feat/android-autoalign`、`pr/android-voice` 与被取代的 `feat/android-voice-gain`〔流水 12.48–12.53〕 |
+| 最近刷新 | 流水 12.54（2026-12-11） |
+| 下一步 | 补诊断日志真机两处导出与双机转发；T4 仍需两台 arm64 真机做延迟 / 丢包 / 切换 / 30 分钟 soak〔流水 12.48–12.54〕 |
 | 开放决策 | 见 §9 待定表（TLS、SDK 版本、流量阈值、机型清单等；语音音量方案已定并验收；LiveKit 服务端版本与网络已定）〔流水 12.47、12.52〕 |
 | 已验证 | 服务器已部署 `syncwatch-livekit`（`v1.13.11`，三端口监听，公网 HTTP 200，`node_ip` 生效）；T1 音频验收与停服演练、T2 token 签名/TTL/权限矩阵、T3 单机真机（`nubia NX799J` / Android 16）语音入房与后台本地暂停通过；T4 手动联调（手机 + 电脑测试页）双向语音、拔插耳机 3 次、飞行模式恢复、切出切回通过〔流水 12.18–12.27〕；上游已合并 PR #1（`1c180dc`）、PR #2（`b0b299b`）与 PR #3（`dc5272a` / `06cac57`，`v0.6.2`，`versionCode 10`）〔流水 12.46、12.53〕；2026-12-11 合并上游 `06cac57` 后 `assembleDebug testDebugUnitTest lintDebug` → `BUILD SUCCESSFUL in 2m 44s`（55 tasks：30 executed / 25 up-to-date；`SeekPreviewCalculatorTest` 4/4 通过；`lintDebug` 0 error / 103 warning），debug APK 50,473,754 B / SHA256 `63E593FACD8D0435CAA566FAB9DD08BE55256DF709FA5DA6F2A2C1F3D62BBDB7`〔流水 12.53〕；2026-12-09 语音音量平衡真机验收：红魔 NX799J（Android 16 / arm64-v8a）+ MuMu V2284A（Android 15 / x86_64）联机，公网信令 / LiveKit 服务器 + 浏览器 440Hz 纯音，房间 8NPXNK，语音/视频音量隔离与全屏成员抽屉滑杆 UI/静音/持久化两项通过；证据 `private/logs/2026-12-09-mumu-V2284A-voice-volume.log`（283 行，sha256 前缀 `f13edfdd0215b4ea`）与 `private/logs/2026-12-09-redmagic-NX799J-voice-volume.log`（sha256 前缀 `0986183dfaac63b0`）〔流水 12.52〕；服务端 `go build ./...` 于 2026-12-04 在本机 Go 1.27.4 下退出码 0〔流水 12.45〕 |
 | 未验证 | 两台 Android 真机对测、T4 3 轮延迟样本及 p50/p95、5% 丢包、Wi-Fi→蜂窝切换、30 分钟 soak、音频码率/成本阈值、LiveKit clock skew/jitter、UDP 7882 实际路径；停服窗口内未用客户端实测播放同步；分屏检测会退出房间（维护者已接受并搁置）；Windows 控制台/GUI 未实际入房；签发失败路径未强制触发；本机缺 `android/keystore.properties` 与 `android/keystore/`，release 签名包未构建；诊断日志真机两处导出与双机转发、7 天/2 MB 清理上限；「复位/跟随」按钮与切出位置提示只在模拟器 + 脚本第二端验证；语音音量滑杆已在 2026-12-09 联机验收，蓝牙/耳机路由未单独复测；外放开麦回声、耳机拔插与鸿蒙路由〔流水 12.35–12.52〕 |
@@ -602,3 +602,13 @@ docker compose version # 服务器上需要
 - 同步与分支：本次收尾提交同步推送至 `fork/main`；`feat/android-voice-volume`（`c2618b7`）及其 worktree `D:/Study/Project/syncwatch-voice-volume` 已并入上游，待维护者点名清理。
 - 未验证：合并后未在真机/模拟器重测语音音量滑杆与诊断日志导出；`v0.6.2` release 签名包未构建（缺 `keystore.properties`）。
 - 轮转：任务级收尾不轮转；主账本现 25 节，下次阶段切换从 12.29 起切。
+
+### 12.54 — 2026-12-11 清理已合并与被取代的分支及 worktree
+
+- 类型：清理 / 交接
+- 状态：流程刷新（不改变任务状态）
+- 清理动作（维护者确认后执行）：
+  - 移除本地 worktree `D:/Study/Project/syncwatch-voice-volume` 并删除本地分支 `feat/android-voice-volume`（`c2618b7`，PR #3 已并入上游）。
+  - 删除 `fork` 远端分支：`feat/android-voice-volume`、`feat/android-autoalign`、`pr/android-voice`、`feat/android-voice-gain`。
+- 当前保留分支：本地仅 `main`；`fork` 保留 `main` 及历史分支 `feat/android-voice`、`feat/android-autoalign-pc-a`；`origin` 为 `main`。
+- 轮转：任务级收尾不轮转；主账本现 26 节，下次阶段切换从 12.29 起切。
