@@ -179,7 +179,7 @@ build.bat        :: 会把 server.txt 里的地址编译进 exe
 
 ```bat
 cd android
-build-apk.bat            :: 产出 dist\一起看-android-v0.6.1.apk
+build-apk.bat            :: 产出 dist\一起看-android-v0.6.2.apk
 ```
 
 需要 JDK 17 + Android SDK（compileSdk 34）。构建脚本会自动处理中文路径问题（把工程复制到临时目录再编译），也支持用 `local.properties` 里的 `syncwatch.server` 把默认服务器地址写进 APK。发布包只保留 `arm64-v8a` / `armeabi-v7a`，模拟器需要 x86 时自行在 `app/build.gradle` 的 `abiFilters` 临时放开。
@@ -213,6 +213,8 @@ build-apk.bat            :: 产出 dist\一起看-android-v0.6.1.apk
 |---|---|---|
 | 麦克风 | 开 / 关自己的麦（首次会申请录音权限） | 对方能不能听到你 |
 | 喇叭 | 静音 / 恢复对方的语音 | 只影响本机播放，不通知对方、不退房 |
+
+全屏后打开右侧成员抽屉，底部还有一支「对方语音音量」滑杆（0–200%，默认 100%）：只改本机听到的对方语音大小，跟视频音量互不影响，下次进房沿用上次的值。
 
 - **不戴耳机也能用**：没接耳机时声音直接走外放，回声消除由 WebRTC 音频链路处理；插拔耳机会自动切换输出，通话不中断。
 - 如果你外放时对方反馈有回声，戴耳机或把影片音量调低即可，不需要退出房间。
@@ -403,7 +405,7 @@ current = position + (now - anchor) * rate      // 仅在 playing 时累加
 | 图形版 exe | `gui\build.bat`（= `wails build -platform windows/amd64`） | **仅本地** |
 | 图形版 zip | `gui\打包.bat` → `dist\一起看-windows-v0.5.1.zip` | 本地构建；公开版手动附到 Release |
 | 控制台版 zip | `windows\build.bat` + `windows\打包.bat` | 本地 / CI |
-| Android APK | `android\build-apk.bat` → `dist\一起看-android-v0.6.1.apk` | 本地 / CI |
+| Android APK | `android\build-apk.bat` → `dist\一起看-android-v0.6.2.apk` | 本地 / CI |
 | 线上部署 | `server\deploy.sh`（rsync + docker compose） | 仅本地 |
 
 **打 tag 自动发布**：推 `v0.6.1` 这类 tag 后，GitHub Actions 编译服务端（amd64 / arm64）、控制台版 Windows 包、Android APK，并在 Releases 页面建版本。**图形版不在 CI 范围内**（workflow 里没有 Node + Wails 步骤），维护者本地打包成 `syncwatch-windows-gui-<版本>.zip` 后手动附上去——这份包不含 `server.txt`。
@@ -546,6 +548,7 @@ v0.5.1 起，如果填的房间码在服务器上不存在（打错、或空房�
 - `v0.5.1` 修「两台电脑都显示已连接却互相看不到」：根因是图形版的自动化联调入口会把 `127.0.0.1` 写进本地配置，而配置优先级高于分发包自带的 `server.txt`，于是房主连本机、朋友连公网，两边各建了一个同码房间。同时修：WS 并发写崩溃、断线不重连；加入不存在的房间码改为阻断式提示，回环地址与服务器地址在界面上明示；新增单击画面暂停/播放、方向键控进度与音量。已发布，Releases 里可下载图形版包 `syncwatch-windows-gui-v0.5.1.zip`
 - `v0.5.2-ui` Android 客户端界面与播放手势重做：深色蓝紫主题、创建/加入分段首页、自定义播放控制层；横滑预览目标时间、松手才 seek 并同步一次，双击播放/暂停，横屏左右侧调亮度与音量（仅本机），手动横屏 + 播放锁定；竖屏「视频 + 房间信息」、平板 600dp 双栏、横屏成员抽屉；**服务端与同步协议零改动**，同步语义仍是远端操作优先。产物 `dist/一起看-android-v0.5.2-ui.apk`，尚未发布 Release。现已可以快速部署一键使用，第一个稳定版
 - `v0.6` Android 内置双人语音（LiveKit 可选扩展）：`hello` 新增可选 `voiceUrl` / `voiceToken`，未配置时行为与原版完全一致；控制条新增麦克风与「静音对方」按钮，不戴耳机也能通话；服务端顺带修了同名断线重连被误判「昵称已被占用」的问题。语音为独立容器，停掉不影响播放同步
+- `v0.6.2` 对方语音音量可调：成员面板底部滑杆 0–200%（默认 100%，记住上次），只改本机播放增益，和视频音量完全隔离；静音仍优先。仅 Android，服务端与 Windows 不变
 - `v0.6.1` 回前台不再自动播放：切出位置会被记录，回来后显示「复位到切出点 / 跟随房间」二选一（复位影响双方，跟随只动本机）；进房间也不自动起播，先对齐再等用户按播放。仅 Android，服务端与 Windows 不变
 - `v0.6.x`（计划）房主踢人、房间锁、Android 前台 Service
 - `v0.7`（计划）文字聊天（纯信令，成本极低）

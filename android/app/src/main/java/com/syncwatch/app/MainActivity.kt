@@ -36,6 +36,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -113,6 +114,8 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private lateinit var drawerMembersList: LinearLayout
     private lateinit var drawerServerText: TextView
     private lateinit var btnExportLogDrawer: TextView
+    private lateinit var voiceGainLabel: TextView
+    private lateinit var voiceGainSeek: SeekBar
     private lateinit var btnCloseDrawer: ImageButton
     private lateinit var connectingOverlay: View
     private lateinit var connectingText: TextView
@@ -137,6 +140,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private var voiceToken = ""
     private var hadHeadsetOutput = false
     private var voiceMuted = false
+    private var voiceGainPct = 100
 
     private var fileUri: Uri? = null
     private var fileName = ""
@@ -301,6 +305,9 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         etName.setText(cfg.getString("name", ""))
         etRoom.setText(cfg.getString("room", ""))
         warnIfLoopbackServer()
+        val savedVoiceGain = cfg.getInt("voiceGainPct", 100)
+        voiceGainSeek.progress = savedVoiceGain
+        applyVoiceGain(savedVoiceGain)
 
         gestureController = PlayerGestureController(this, gestureLayer, this)
         playerControl.listener = this
@@ -381,6 +388,8 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         drawerMembersList = findViewById(R.id.drawerMembersList)
         drawerServerText = findViewById(R.id.drawerServerText)
         btnExportLogDrawer = findViewById(R.id.btnExportLogDrawer)
+        voiceGainLabel = findViewById(R.id.voiceGainLabel)
+        voiceGainSeek = findViewById(R.id.voiceGainSeek)
         btnCloseDrawer = findViewById(R.id.btnCloseDrawer)
         connectingOverlay = findViewById(R.id.connectingOverlay)
         connectingText = findViewById(R.id.connectingText)
@@ -407,6 +416,18 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         drawerScrim.setOnClickListener { closeMembersDrawer() }
         btnCopyRoom.setOnClickListener { copyRoomCode() }
         roomCodeText.setOnClickListener { copyRoomCode() }
+        voiceGainSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) applyVoiceGain(progress)
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                // 拖动结束才落盘：以前每动 1% 都写一次 SharedPreferences，拖到底会写上百次。
+                cfg.edit().putInt("voiceGainPct", voiceGainPct).apply()
+            }
+        })
     }
 
     private fun bindBackNavigation() {
@@ -946,7 +967,14 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         val client = voiceClient ?: VoiceClient(this, diagnostics).also { voiceClient = it }
         // 重连后沿用本机静音状态，避免恢复连接时对方声音突然外放。
         client.setRemoteAudioMuted(voiceMuted)
+        client.setRemoteGain(voiceGainPct / 100.0)
         client.connect(voiceUrl, voiceToken, voiceListener)
+    }
+
+    private fun applyVoiceGain(progress: Int) {
+        voiceGainPct = progress.coerceIn(0, VoiceClient.MAX_GAIN_PCT)
+        voiceGainLabel.text = "对方语音音量 $voiceGainPct%"
+        voiceClient?.setRemoteGain(voiceGainPct / 100.0)
     }
 
     private fun toggleVoiceMic() {
@@ -1004,6 +1032,10 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         playerControl.setVoiceVisible(voiceEnabled)
         playerControl.setMicOn(micOn)
         playerControl.setRemoteMuted(voiceMuted)
+        // 没有语音时滑杆不该出现，否则调了也没有任何效果。
+        val gainVisibility = if (voiceEnabled) View.VISIBLE else View.GONE
+        voiceGainLabel.visibility = gainVisibility
+        voiceGainSeek.visibility = gainVisibility
     }
 
     private fun hasHeadsetOutput(): Boolean = try {
