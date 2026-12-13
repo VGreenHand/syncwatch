@@ -147,7 +147,7 @@ build-apk.bat
 
 1. 按 `local-env.bat` 的 `JAVA_HOME` → `C:\Program Files\Java\jdk-17*` → `C:\Program Files\Eclipse Adoptium\jdk-17*` 顺序自动找 JDK 17（脚本内不写任何本机绝对路径，路径都放 gitignored 的 `local-env.bat`）；
 2. 按 `ANDROID_HOME` → `%LOCALAPPDATA%\Android\Sdk` 找 SDK，并写入临时 `local.properties`；
-3. **把工程复制到纯 ASCII 路径**（`%TEMP%\syncwatch-android-build`）再编译 —— AGP 不接受含中文的项目路径，这是踩过的坑；
+3. **把工程复制到 `%TEMP%\syncwatch-android-build`** 再编译 —— 早期是为了绕开 AGP 的中文路径检查；现在仓库在 `android/gradle.properties` 里**默认开了 `android.overridePathCheck=true`**，所以项目路径或 `%TEMP%` 含中文也能构建（该选项 AGP 标记为 experimental，构建时会打一条 `WARNING ... is experimental`，可忽略）。这一步保留下来还有个好处：不在源码树里留 `build/`、`.gradle/` 中间产物；
 4. 产物拷到 `dist\一起看-android-v1.0.1.apk`（release 签名，可直接侧载）。
 
 ### 单元测试
@@ -173,7 +173,7 @@ echo "sdk.dir=$ANDROID_HOME" > local.properties   # 或直接复制 local.proper
 
 **公开分发前**：把 `local.properties` 里的 `syncwatch.server` 删掉再构建，产出的 APK 默认服务器地址是 `127.0.0.1:8995`，不含你的真实地址。
 
-> 项目路径含中文时 AGP 会直接报错，这正是 `build-apk.bat` 要先复制到 ASCII 路径的原因。手动构建请确保路径全英文。
+> 项目路径含中文时 AGP **默认**会直接报错；本仓库已在 `android/gradle.properties` 开了 `android.overridePathCheck=true`，所以**中文路径也能构建**（AGP 会提示该开关是 experimental）。**只有把这个开关关掉时**才会因中文路径报错——那种情况下请把工程目录或 `%TEMP%` 指到全英文路径。
 
 首次构建会从阿里云 Maven 镜像拉依赖（`settings.gradle` 已配好），约 2~3 分钟。
 

@@ -264,7 +264,7 @@ cd android
 build-apk.bat            :: 产出 dist\一起看-android-v1.0.1.apk
 ```
 
-需要 JDK 17 + Android SDK（compileSdk 34）。构建脚本会自动处理中文路径问题（把工程复制到 `%TEMP%` 下的纯 ASCII 临时目录再编译；**若 `%TEMP%` 本身含中文，这一步仍会失败**），也支持用 `local.properties` 里的 `syncwatch.server` 把默认服务器地址写进 APK。发布包只保留 `arm64-v8a` / `armeabi-v7a`，模拟器需要 x86 时自行在 `app/build.gradle` 的 `abiFilters` 临时放开。
+需要 JDK 17 + Android SDK（compileSdk 34）。构建脚本会先把工程复制到 `%TEMP%` 下再编译；项目在 `android/gradle.properties` 里开了 `android.overridePathCheck=true`，所以**即使 `%TEMP%` 或用户名含中文也能构建**（实测 57 秒通过）——该选项被 AGP 标记为 experimental，构建时会打一条 `WARNING: ... is experimental`，可以忽略。也支持用 `local.properties` 里的 `syncwatch.server` 把默认服务器地址写进 APK。发布包只保留 `arm64-v8a` / `armeabi-v7a`，模拟器需要 x86 时自行在 `app/build.gradle` 的 `abiFilters` 临时放开。
 
 界面流程（v0.5.2-ui 起）：昵称 → 创建房间 / 加入房间（分段切换）→ 选本地视频 → 进房；服务器地址收进「高级设置」，不再挡在主流程上。
 
@@ -506,6 +506,13 @@ current = position + (now - anchor) * rate      // 仅在 playing 时累加
 | 控制台版 zip | `windows\build.bat` + `windows\打包.bat` → `dist\一起看-windows-console-v1.0.1.zip` | 本地；CI 另自行组装 `syncwatch-windows-portable.zip` |
 | Android APK | `android\build-apk.bat` → `dist\一起看-android-v1.0.1.apk` | 本地 / CI |
 | 线上部署 | `server\deploy.sh`（rsync + docker compose） | 仅本地 |
+
+**首次构建 Android 的代价**（第一次跑 `android\build-apk.bat` 前心里有数）：
+
+- 需要联网下载 Gradle 8.7 发行包 —— `https://mirrors.cloud.tencent.com/gradle/gradle-8.7-bin.zip`，约 **128 MiB**（走 `gradle-wrapper.properties` 里配的腾讯云镜像），以及 AGP / Kotlin / Media3 等依赖。
+- 跑完后 `GRADLE_USER_HOME` 约占 **1.1 GB**（`caches` 635 MB + `wrapper` 143 MB）。
+- 本机全量首次构建实测 **123 秒**；缓存命中后的增量构建会快很多。
+- 若公司网络限制该镜像，改 `android/gradle/wrapper/gradle-wrapper.properties` 里的 `distributionUrl` 即可（可换 `https://services.gradle.org/distributions/gradle-8.7-bin.zip` 或自建镜像）。
 
 **打 tag 自动发布**：推 `v0.6.1` 这类 tag 后，GitHub Actions 编译服务端（amd64 / arm64）、控制台版 Windows 包、Android APK，并在 Releases 页面建版本。**图形版不在 CI 范围内**（workflow 里没有 Node + Wails 步骤），维护者本地打包成 `syncwatch-windows-gui-<版本>.zip` 后手动附上去——这份包不含 `server.txt`。
 
