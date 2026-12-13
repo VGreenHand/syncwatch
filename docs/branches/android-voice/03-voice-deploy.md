@@ -21,8 +21,9 @@
 
 ## 配置要点
 
-- 新增 `voice/docker-compose.yml` 与 `voice/livekit.yaml`；镜像固定为 `livekit/livekit-server:v1.13.11`，不使用 `latest`。
-- LiveKit 的 `rtc.tcp_port` 用 7881，`rtc.udp_port` 用 7882。服务器上由 `voice/deploy.sh` 探测公网 IPv4 并写入 `rtc.node_ip`，避免依赖境内常不可达的 Google STUN；仓库模板保留 `rtc.use_external_ip: true` 作为不经脚本时的回退，真实 IP 不入库。
+- 仓库内只有模板：`voice/docker-compose.yml` 与 `voice/livekit.yaml`（不含真实 IP，`rtc.use_external_ip: true`）；镜像固定为 `livekit/livekit-server:v1.13.11`，不使用 `latest`。
+- LiveKit 的 `rtc.tcp_port` 用 7881，`rtc.udp_port` 用 7882。服务器上由 `voice/deploy.sh` 探测公网 IPv4 并写入 `rtc.node_ip`，避免依赖境内常不可达的 Google STUN。
+- **`deploy.sh` 的生成物写在 `voice/runtime/`**（`runtime/livekit.yaml` 带 `node_ip`、`runtime/docker-compose.yml` 复用模板），该目录已 gitignore；**脚本不会改动入库模板**，所以跑完部署 `git status` 仍是干净的。手工执行 compose 时用 `-f voice/runtime/docker-compose.yml`，并让变量替换读 `voice/.env`（脚本内部已用 `--env-file .env` 处理）。
 - TURN 先关闭；需要时再启用 3478/udp。
 - LiveKit 容器使用 `network_mode: host`，避免 WebRTC 端口再经过一层 NAT；`syncwatch` 保持现有部署方式，不使用 bridge 端口映射。
 
@@ -64,7 +65,7 @@ docker compose up -d
 ## 流量告警与停服
 
 - 在阿里云设置临时月度流量/费用告警，建议先取 100 GB/月或月度预算 50%（取较低者）；T4 按实测码率调整。
-- 演练只停语音服务：`docker compose -f voice/docker-compose.yml stop`，确认 `syncwatch` 仍可加入房间和同步播放。
+- 演练只停语音服务：`docker compose --env-file voice/.env -f voice/runtime/docker-compose.yml stop`，确认 `syncwatch` 仍可加入房间和同步播放。
 - 告警触发后的执行人、通知方式和恢复步骤在 T1 记录；语音容器独立于 `syncwatch`，停服不影响播放同步。
 
 ## 未定

@@ -40,6 +40,8 @@ server/deploy.env
 
 # ===== 语音服务本地配置 =====
 voice/.env
+# deploy.sh 的生成物（含探测到的真实公网 IP），只写这里，不写回入库模板
+voice/runtime/
 voice/test/livekit-client.umd.min.js
 
 # ===== 编辑器 / IDE =====
@@ -70,3 +72,17 @@ temp/
 gui/build/bin/
 gui/frontend/node_modules/
 gui/frontend/dist/
+
+# ===== 证书 / 私钥（任何形态都不入库） =====
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ===== Go 构建产物 =====
+# Linux/macOS 下 go build 产出无扩展名二进制，上方的 *.exe 挡不住；
+# 这些正好是 README「构建与发布」里的产物名，跑完构建不会污染 git status。
+/server/syncwatch-server
+/windows/syncwatch-win
+/tools/ctl/ctl
+/tools/sim/sim

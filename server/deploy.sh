@@ -37,8 +37,14 @@ if ! ssh "${SSH_OPTS[@]}" "$TARGET" 'docker --version && docker compose version'
 fi
 
 echo "==> 上传源码"
-tar czf - main.go go.mod go.sum Dockerfile docker-compose.yml .env \
-  | ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p '$REMOTE_DIR' && tar xzf - -C '$REMOTE_DIR'"
+# 注意：**不要上传 .env**。远端的 .env 里可能有 LIVEKIT_* 等只存在于服务器的配置，
+# 用本地 .env 覆盖会静默清空（2026-12-13 就这么把语音搞挂过一次）。
+# 远端没有 .env 时才用 .env.example 生成一份。
+tar czf - main.go go.mod go.sum Dockerfile docker-compose.yml .env.example \
+  | ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p '$REMOTE_DIR' && tar xzf - -C '$REMOTE_DIR' && cd '$REMOTE_DIR' && { [ -f .env ] || cp .env.example .env; }"
+
+echo "==> 检查远端语音配置"
+ssh "${SSH_OPTS[@]}" "$TARGET" "cd '$REMOTE_DIR' && for k in LIVEKIT_URL LIVEKIT_API_KEY LIVEKIT_API_SECRET; do v=\$(grep -E \"^\$k=\" .env | cut -d= -f2-); [ -n \"\$v\" ] && echo \"  \$k 已配置\" || echo \"  \$k 为空（语音将不可用）\"; done"
 
 echo "==> 重建并启动容器"
 ssh "${SSH_OPTS[@]}" "$TARGET" "cd '$REMOTE_DIR' && (docker rm -f syncwatch >/dev/null 2>&1 || true) && docker compose up -d --build"

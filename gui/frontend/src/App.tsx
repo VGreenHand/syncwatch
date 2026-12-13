@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import './App.css'
 import {
   ChooseVideo,
@@ -26,9 +27,14 @@ import {
 import { EventsOn } from '../wailsjs/runtime/runtime'
 import {
   IconAlert, IconArrowRight, IconBack, IconCheck, IconClose, IconCopy,
-  IconExitFullscreen, IconFilm, IconFullscreen, IconLink, IconLog,
-  IconMute, IconPause, IconPlay, IconPlus, IconSettings, IconUsers, IconVolume,
+  IconExitFullscreen, IconFilm, IconForward10, IconFullscreen, IconLink, IconLog,
+  IconMic, IconMicOff, IconMute, IconPause, IconPlay, IconPlus, IconRewind10,
+  IconSettings, IconSpeakerSlash, IconUsers, IconVolume,
 } from './Icons'
+import { useVoice } from './useVoice'
+import { useDucking } from './useDucking'
+import { listDevices, onDeviceChange, pickFallback, DEFAULT_DEVICE_ID } from './voice-devices'
+import type { VoiceDeviceLists } from './voice-devices'
 
 type Page = 'home' | 'create' | 'join' | 'player'
 type Panel = null | 'members' | 'settings' | 'logs'
@@ -36,6 +42,12 @@ type Panel = null | 'members' | 'settings' | 'logs'
 type Member = { name: string; state: string; file?: string; duration?: number; online: boolean }
 type Video = { path: string; name: string; size: number }
 type Notice = { id: number; text: string; kind: 'info' | 'warn' | 'error' }
+
+// 设备列表的初始值：只有「系统默认」一项，enumerateDevices 回来后再填
+const EMPTY_DEVICE_LISTS: VoiceDeviceLists = {
+  mics: [{ deviceId: DEFAULT_DEVICE_ID, label: '系统默认' }],
+  speakers: [{ deviceId: DEFAULT_DEVICE_ID, label: '系统默认' }],
+}
 
 const fmtTime = (s: number) => {
   if (!isFinite(s) || s < 0) s = 0
@@ -131,6 +143,202 @@ export default function App() {
     setNotices((prev) => [...prev.slice(-3), { id, text, kind }])
     window.setTimeout(() => setNotices((prev) => prev.filter((n) => n.id !== id)), 4000)
   }, [])
+
+  // 语音子系统的唯一入口（T03）。所有 UI 分支只读 voice.voiceUiVisible()，
+  // 本文件不再出现 "if (voiceCfg)" 这类散落判断（§7.5）。
+  const voice = useVoice({ active: page === 'player', toast })
+  const vis = voice.voiceUiVisible()
+
+  // 说话时压低影片音量（T06）：ducking 开关持久化在 config.ducking（缺省开）
+  const [duckEnabled, setDuckEnabled] = useState(true)
+  useEffect(() => {
+    GetConfig().then((c: any) => {
+      if (typeof c?.ducking === 'boolean') setDuckEnabled(c.ducking)
+    }).catch(() => undefined)
+  }, [])
+
+  const duck = useDucking({
+    enabled: duckEnabled,
+    active: page === 'player',
+    micOn: voice.micOn,
+    paused,
+    initialBase: volume,
+    subscribeLevel: voice.subscribeLevel,
+    // 唯一的下发出口：ducking 决定发 base 还是 round(base*0.3)
+    apply: (v: number) => { SetVolume(v).catch(() => undefined) },
+  })
+
+  /* ---------- T07：语音设备（枚举 / 热插拔回退 / 重试麦克风） ---------- */
+
+  const [micDeviceId, setMicDeviceId] = useState('')
+  const [speakerDeviceId, setSpeakerDeviceId] = useState('')
+  const [deviceLists, setDeviceLists] = useState<VoiceDeviceLists>(EMPTY_DEVICE_LISTS)
+  const micDeviceRef = useRef('')
+  const speakerDeviceRef = useRef('')
+
+  /** 语音相关字段的持久化：一律 GetConfig() 合并后 SaveConfig，绝不用局部对象覆盖 server/name/lastVideo */
+  const saveVoiceConfig = useCallback(async (patch: Record<string, unknown>) => {
+    try {
+      const c: any = await GetConfig()
+      await SaveConfig({
+        server: c?.server ?? '',
+        name: c?.name ?? '',
+        lastVideo: c?.lastVideo ?? '',
+        ...patch,
+      } as any)
+    } catch (e: any) {
+      LogMsg('[voice] 保存语音配置失败: ' + String(e))
+    }
+  }, [])
+
+  // 启动：读已保存的设备选择 + 列一次设备
+  useEffect(() => {
+    GetConfig().then((c: any) => {
+      if (typeof c?.micDeviceId === 'string') {
+        micDeviceRef.current = c.micDeviceId
+        setMicDeviceId(c.micDeviceId)
+      }
+      if (typeof c?.speakerDeviceId === 'string') {
+        speakerDeviceRef.current = c.speakerDeviceId
+        setSpeakerDeviceId(c.speakerDeviceId)
+      }
+    }).catch(() => undefined)
+
+    let alive = true
+    const refresh = async (notify: boolean) => {
+      const lists = await listDevices()
+      if (!alive) return
+      setDeviceLists(lists)
+
+      const nextMic = pickFallback(micDeviceRef.current, lists.mics)
+      if (nextMic !== micDeviceRef.current) {
+        LogMsg(`[voice] device fallback mic ${micDeviceRef.current || 'default'}→default`)
+        micDeviceRef.current = nextMic
+        setMicDeviceId(nextMic)
+        void saveVoiceConfig({ micDeviceId: nextMic })
+        void voice.session()?.setMicDevice(nextMic)
+        if (notify) toast('麦克风已断开，已切回系统默认', 'warn')
+      }
+
+      const nextSpeaker = pickFallback(speakerDeviceRef.current, lists.speakers)
+      if (nextSpeaker !== speakerDeviceRef.current) {
+        LogMsg(`[voice] device fallback speaker ${speakerDeviceRef.current || 'default'}→default`)
+        speakerDeviceRef.current = nextSpeaker
+        setSpeakerDeviceId(nextSpeaker)
+        void saveVoiceConfig({ speakerDeviceId: nextSpeaker })
+        void voice.session()?.setSpeakerDevice(nextSpeaker)
+        if (notify) toast('扬声器已断开，已切回系统默认', 'warn')
+      }
+    }
+    void refresh(false) // 启动时只回退不提示（避免开机弹提示，§3.6）
+    const off = onDeviceChange(() => { void refresh(true) })
+    return () => {
+      alive = false
+      off()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saveVoiceConfig, toast])
+
+  const chooseMic = async (deviceId: string) => {
+    micDeviceRef.current = deviceId
+    setMicDeviceId(deviceId)
+    await saveVoiceConfig({ micDeviceId: deviceId })
+    await voice.session()?.setMicDevice(deviceId)
+  }
+
+  const chooseSpeaker = async (deviceId: string) => {
+    speakerDeviceRef.current = deviceId
+    setSpeakerDeviceId(deviceId)
+    await saveVoiceConfig({ speakerDeviceId: deviceId })
+    await voice.session()?.setSpeakerDevice(deviceId)
+  }
+
+  /** Q5：重试麦克风 —— 成功后按钮消失、控制条麦克风恢复可点、清掉"仅可听" */
+  const retryMic = async () => {
+    const ok = await voice.retryMic()
+    LogMsg(`[voice] retry mic ok=${ok}`)
+    if (ok) {
+      // 设备列表也会随授权变化（label 从空变成真名），重列一次
+      setDeviceLists(await listDevices())
+    }
+  }
+
+  /**
+   * 设置面板「语音」分区内容（T06 ducking + T07 设备）。
+   * ★ 门控：房间没有语音能力（服务端没配 LiveKit / 未进房）时**整段为 null**，
+   * 分区外壳与 ducking 开关一起消失 —— PRD US-10 AC1 要求「全部不出现，不是置灰」。
+   * 设备下拉本身仍按环境能力判断（分区在播放中可达，见 §5.5 的 T07 裁决）。
+   */
+  const voiceSettingsBody = vis.devices ? (
+    <>
+      <div className="settings-row">
+        <div className="settings-row-main">
+          <span className="settings-row-title">说话时压低影片音量</span>
+          <span className="dim small">说话时影片音量降到 30%，安静约 1 秒后恢复</span>
+        </div>
+        <label className="switch" data-voice="ducking" title="说话时压低影片音量">
+          <input
+            type="checkbox"
+            checked={duckEnabled}
+            onChange={(e) => { void toggleDucking(e.currentTarget.checked) }}
+          />
+          <span className="switch-track" />
+        </label>
+      </div>
+
+      {/* P2-1：麦克风下拉按**运行时能不能真采集**判断（voiceUiVisible().micDevice = 有语音 && micAvailable），
+          不是环境有没有 getUserMedia —— 只听不说时按 PRD §5.5“仅保留扬声器”。 */}
+      {vis.micDevice && (
+        <label className="settings-row">
+          <span className="settings-row-main">
+            <span className="settings-row-title">麦克风</span>
+            <span className="dim small">切换后立即重采，无需离房</span>
+          </span>
+          <select
+            className="input select"
+            data-voice="mic-device"
+            value={micDeviceId}
+            onChange={(e) => { void chooseMic(e.currentTarget.value) }}>
+            {deviceLists.mics.map((d) => (
+              <option key={d.deviceId || 'default-mic'} value={d.deviceId}>{d.label}</option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      {/* Q2：setSinkId 不存在时**整行不渲染**（隐藏而非置灰） */}
+      {vis.speakerDevice && (
+        <label className="settings-row">
+          <span className="settings-row-main">
+            <span className="settings-row-title">扬声器</span>
+            <span className="dim small">对方语音从这里放</span>
+          </span>
+          <select
+            className="input select"
+            data-voice="speaker-device"
+            value={speakerDeviceId}
+            onChange={(e) => { void chooseSpeaker(e.currentTarget.value) }}>
+            {deviceLists.speakers.map((d) => (
+              <option key={d.deviceId || 'default-speaker'} value={d.deviceId}>{d.label}</option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      {/* 降级说明 + Q5 重试麦克风：只在语音可用（有房间）且麦克风不可用时出现 */}
+      {voice.caps.mic && !voice.micAvailable && (
+        <div className="settings-row">
+          <div className="settings-row-main">
+            <span className="settings-row-title">当前环境无法使用麦克风，仅可听</span>
+            <span className="dim small">对方语音照常播放；插上麦克风后点右侧重试</span>
+          </div>
+          <button className="btn sm" data-voice="retry-mic" onClick={() => { void retryMic() }}>
+            重试麦克风
+          </button>
+        </div>
+      )}
+    </>
+  ) : null
 
   // 轻量 OSD：调音量 / 快进快退时在画面下方闪一下，不堆通知
   const showOsd = useCallback((text: string) => {
@@ -299,8 +507,15 @@ export default function App() {
   useEffect(() => {
     if (page !== 'player') return
     GetState().then((s: any) => {
-      if (typeof s?.volume === 'number') setVolume(Math.round(s.volume))
+      if (typeof s?.volume === 'number') {
+        const v = Math.round(s.volume)
+        setVolume(v)
+        // ducking 的 base 是"用户意图值"的唯一真源，进房初始化也要喂给它
+        duck.setBase(v)
+      }
     }).catch(() => { })
+    // duck.setBase 是稳定引用；只在换页时同步一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page])
 
   // 全屏：鼠标静止 2 秒后隐藏控制条
@@ -410,9 +625,32 @@ export default function App() {
     try { await SetRate(r) } catch (e: any) { toast(String(e), 'error') }
   }
 
-  const changeVolume = async (v: number) => {
-    setVolume(v)
-    try { await SetVolume(v) } catch { /* 忽略 */ }
+  /**
+   * 所有改影片音量的入口（滑杆 / ↑↓ / M 静音 / OSD 提示）都收敛到这里（T06 §3.4）。
+   * 这里只改"用户意图值"，真正下发由 useDucking 决定（下沉中发 round(base*0.3)，否则发 base）——
+   * 这样"下沉期间手调音量，松口后恢复到新值"才是天然成立的（US-8 AC4）。
+   */
+  const changeVolume = (v: number) => {
+    const next = Math.max(0, Math.min(100, Math.round(v)))
+    setVolume(next)
+    duck.setBase(next)
+  }
+
+  /** ducking 开关：只持久化这一个字段，合并其他字段后落盘（不覆盖 server/name/lastVideo） */
+  const toggleDucking = async (on: boolean) => {
+    setDuckEnabled(on)
+    LogMsg(`[voice] ducking switch=${on}`)
+    try {
+      const c: any = await GetConfig()
+      await SaveConfig({
+        server: c?.server ?? '',
+        name: c?.name ?? '',
+        lastVideo: c?.lastVideo ?? '',
+        ducking: on,
+      } as any)
+    } catch (e: any) {
+      LogMsg('[voice] 保存 ducking 失败: ' + String(e))
+    }
   }
 
   const nudgeVolume = (delta: number) => {
@@ -461,7 +699,14 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
-      if (panel === 'logs' || panel === 'settings') return
+      // 抽屉打开时只允许 Esc 关抽屉，其它快捷键一律让位（避免"面板里按空格把片子播了"）
+      if (panel === 'logs' || panel === 'settings') {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          setPanel(null)
+        }
+        return
+      }
       if (e.ctrlKey || e.altKey || e.metaKey) return
 
       const big = e.shiftKey ? 30 : 5
@@ -588,6 +833,7 @@ export default function App() {
             check={serverCheck} onCheck={checkServer} version={version}
             onClose={() => setPanel(null)}
             onSave={async () => { await SaveConfig({ server, name } as any); setPanel(null); toast('设置已保存') }}
+            voiceBody={voiceSettingsBody}
           />
         )}
         {panel === 'logs' && <LogsPanel logs={logs} onClose={() => setPanel(null)} onClear={async () => { await ClearLogs(); setLogs(''); toast('日志已清空') }} />}
@@ -665,6 +911,7 @@ export default function App() {
             check={serverCheck} onCheck={checkServer} version={version}
             onClose={() => setPanel(null)}
             onSave={async () => { await SaveConfig({ server, name } as any); setPanel(null); toast('设置已保存') }}
+            voiceBody={voiceSettingsBody}
           />
         )}
         {panel === 'logs' && <LogsPanel logs={logs} onClose={() => setPanel(null)} onClear={async () => { await ClearLogs(); setLogs(''); toast('日志已清空') }} />}
@@ -710,6 +957,12 @@ export default function App() {
               <IconUsers size={18} />
               {otherDur && <i className="warn-dot" />}
             </button>
+            {/* 播放中也要能开设置（ducking 开关 / 设备下拉在这里才可达）：
+                只切面板，不暂停、不离房、不断语音 */}
+            <button className="icon-btn" title="设置"
+              onClick={() => setPanel(panel === 'settings' ? null : 'settings')}>
+              <IconSettings size={18} />
+            </button>
             <button className="icon-btn" title={full ? '退出全屏' : '全屏'} onClick={toggleFull}>
               {full ? <IconExitFullscreen size={18} /> : <IconFullscreen size={18} />}
             </button>
@@ -741,6 +994,33 @@ export default function App() {
               ))}
             </div>
             {otherDur && <div className="members-tip">有成员片源时长不一致，可能越看越歪</div>}
+
+            {/* 语音区：§5.4 成员面板「列表 → 语音 → 服务器」；不可用时整段不占位 */}
+            {vis.gain && (
+              <div className="voice-gain" data-voice="gain">
+                <div className="voice-gain-head">
+                  <span>对方语音音量 {voice.gainPct}%</span>
+                  {voice.remoteMuted && <span className="voice-gain-muted">已静音</span>}
+                </div>
+                <input
+                  className="voice-gain-slider"
+                  type="range"
+                  min={0}
+                  max={200}
+                  step={10}
+                  value={voice.gainPct}
+                  onChange={(e) => voice.setGainPct(Number(e.currentTarget.value))}
+                  aria-label="对方语音音量"
+                />
+                <div className="voice-gain-hint">只改本机播放音量，不改变对方麦克风</div>
+              </div>
+            )}
+            {vis.notice && (
+              <div className="voice-notice" data-voice="notice">
+                <IconAlert size={13} /> 当前环境无法使用麦克风，仅可听
+              </div>
+            )}
+
             <div className="members-foot">
               <span className="dim small">服务器</span>
               <span className={`mono small ${isLoopback(server) ? 'warn-text' : ''}`}>{server || '未配置'}</span>
@@ -760,6 +1040,13 @@ export default function App() {
           <div className="ctrlbar">
             <button className="play-btn" onClick={toggle} title={paused ? '播放' : '暂停'}>
               {paused ? <IconPlay size={20} /> : <IconPause size={20} />}
+            </button>
+            {/* §5.4 第 2/3 位：−10s / +10s。走 nudgeSeek，沿用"连按累积 + 260ms 防抖 + 上报 seek"的既有语义 */}
+            <button className="icon-btn" title="快退 10 秒" onClick={() => nudgeSeek(-10)}>
+              <IconRewind10 size={18} />
+            </button>
+            <button className="icon-btn" title="快进 10 秒" onClick={() => nudgeSeek(10)}>
+              <IconForward10 size={18} />
             </button>
             <span className="time mono">{fmtTime(pos)}</span>
             <input
@@ -785,6 +1072,29 @@ export default function App() {
               ))}
             </div>
 
+            {/* 语音：§5.4 第 8/9 位（倍速之后、影片音量之前）；不可用时整段不渲染，不留空槽 */}
+            {vis.mic && (
+              <button
+                className={`icon-btn voice-btn ${voice.micOn ? 'on' : ''} ${voice.state === 'connecting' ? 'pulse' : ''}`}
+                data-voice="mic"
+                title={!voice.micAvailable ? '当前环境无法使用麦克风，仅可听' : voice.micOn ? '关闭麦克风' : '打开麦克风'}
+                aria-label={voice.micOn ? '关闭麦克风' : '打开麦克风'}
+                disabled={!voice.micAvailable}
+                onClick={() => { void voice.toggleMic() }}>
+                {voice.micOn ? <IconMic size={18} /> : <IconMicOff size={18} />}
+              </button>
+            )}
+            {vis.mute && (
+              <button
+                className={`icon-btn voice-btn ${voice.remoteMuted ? 'on danger' : ''}`}
+                data-voice="mute"
+                title={voice.remoteMuted ? '恢复对方语音' : '静音对方语音'}
+                aria-label={voice.remoteMuted ? '恢复对方语音' : '静音对方语音'}
+                onClick={() => voice.toggleRemoteMuted()}>
+                <IconSpeakerSlash size={18} />
+              </button>
+            )}
+
             <div className="vol">
               <button className="icon-btn" title="静音 (M)" onClick={() => nudgeVolume(volume > 0 ? -volume : 100)}>
                 {volume > 0 ? <IconVolume size={18} /> : <IconMute size={18} />}
@@ -793,6 +1103,11 @@ export default function App() {
                 onChange={(e) => changeVolume(Number(e.currentTarget.value))}
                 onPointerUp={(e) => e.currentTarget.blur()} />
             </div>
+
+            {/* §5.4 第 11 位：全屏（顶栏那颗保留，控制条这颗是给"手不离控制条"的场景） */}
+            <button className="icon-btn" title={full ? '退出全屏' : '全屏 (F)'} onClick={toggleFull}>
+              {full ? <IconExitFullscreen size={18} /> : <IconFullscreen size={18} />}
+            </button>
 
             <button className="btn ghost sm" onClick={() => setConfirmLeave(true)}>离开</button>
           </div>
@@ -839,6 +1154,15 @@ export default function App() {
         </div>
       )}
 
+      {panel === 'settings' && (
+        <SettingsPanel
+          server={server} setServer={setServer} name={name} setName={setName}
+          check={serverCheck} onCheck={checkServer} version={version}
+          onClose={() => setPanel(null)}
+          onSave={async () => { await SaveConfig({ server, name } as any); setPanel(null); toast('设置已保存') }}
+          voiceBody={voiceSettingsBody}
+        />
+      )}
       {panel === 'logs' && <LogsPanel logs={logs} onClose={() => setPanel(null)} onClear={async () => { await ClearLogs(); setLogs(''); toast('日志已清空') }} />}
     </div>
   )
@@ -864,6 +1188,8 @@ function SettingsPanel(props: {
   check: string; onCheck: () => void
   version?: string
   onClose: () => void; onSave: () => void
+  /** v1.0 语音分区：T08 先立骨架，控件由 T06（ducking）/ T07（设备）填入 */
+  voiceBody?: ReactNode
 }) {
   const loopback = isLoopback(props.server)
   return (
@@ -899,6 +1225,17 @@ function SettingsPanel(props: {
             <span className="label">默认昵称</span>
             <input className="input" value={props.name} onChange={(e) => props.setName(e.target.value)} maxLength={16} />
           </label>
+
+          {/* 语音分区：**整段门控**（voiceBody 为 null 时连外壳都不渲染）——
+              PRD US-10 AC1：无语音能力时全部不出现，不允许留一个永远不生效的开关 */}
+          {props.voiceBody != null && (
+            <div className="settings-section" data-voice-settings>
+              <div className="settings-section-head">语音</div>
+              <div className="settings-section-body">
+                {props.voiceBody}
+              </div>
+            </div>
+          )}
 
           <div className="note">
             <IconLink size={15} />

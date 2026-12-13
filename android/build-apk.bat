@@ -21,7 +21,7 @@ rem  Keep this file ASCII-only: cmd.exe mis-parses UTF-8 text in
 rem  rem/echo lines and silently truncates the surrounding tokens.
 rem ============================================================
 
-set "VER=v0.6.2"
+set "VER=v1.0.1"
 set "BUILD=%TEMP%\syncwatch-android-build"
 
 rem ---------- 0. local toolchain paths (optional) ----------
@@ -31,7 +31,7 @@ rem ---------- 1. locate JDK 17 ----------
 if defined JAVA_HOME if exist "%JAVA_HOME%\bin\java.exe" goto java_ok
 for /d %%d in ("C:\Program Files\Java\jdk-17*") do if exist "%%~d\bin\java.exe" set "JAVA_HOME=%%d"
 for /d %%d in ("C:\Program Files\Eclipse Adoptium\jdk-17*") do if exist "%%~d\bin\java.exe" set "JAVA_HOME=%%d"
-for /d %%d in ("F:\android-tools\jdk17*") do if exist "%%~d\bin\java.exe" set "JAVA_HOME=%%d"
+rem  Machine-specific paths belong in local-env.bat (repo root, gitignored), not here.
 
 :java_ok
 if not defined JAVA_HOME goto no_java
@@ -40,7 +40,6 @@ set "PATH=%JAVA_HOME%\bin;%PATH%"
 
 rem ---------- 2. locate Android SDK ----------
 if defined ANDROID_HOME if exist "%ANDROID_HOME%\platform-tools" goto sdk_ok
-if exist "F:\android-tools\sdk\platform-tools" set "ANDROID_HOME=F:\android-tools\sdk"
 if exist "%LOCALAPPDATA%\Android\Sdk\platform-tools" set "ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk"
 
 :sdk_ok
@@ -75,7 +74,6 @@ if not defined GRADLE_BIN (
     where gradle >nul 2>nul
     if not errorlevel 1 set "GRADLE_BIN=gradle"
 )
-if not defined GRADLE_BIN if exist "F:\android-tools\gradle-tmp\gradle-8.7\bin\gradle.bat" set "GRADLE_BIN=F:\android-tools\gradle-tmp\gradle-8.7\bin\gradle.bat"
 if not defined GRADLE_BIN if exist "%BUILD%\gradlew.bat" set "GRADLE_BIN=%BUILD%\gradlew.bat"
 if not defined GRADLE_BIN goto no_gradle
 echo Gradle : %GRADLE_BIN%
@@ -124,6 +122,8 @@ echo Uninstall any previous build first: the key changed, so the new
 echo APK cannot upgrade over the old debug-signed install.
 echo Sideloading always keeps the "unknown source" prompt; the virus
 echo warning should be gone once the package is a proper release build.
+echo.
+echo [NOTE] Intermediate build dir: %TEMP%\syncwatch-android-build (about 200 MB, safe to delete)
 exit /b 0
 
 rem ============================================================

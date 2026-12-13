@@ -17,7 +17,7 @@ import (
 	"unsafe"
 )
 
-const AppVersion = "v0.5.1"
+const AppVersion = "v1.0.1"
 
 var vtEnabled atomic.Bool
 

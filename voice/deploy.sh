@@ -1,8 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# ============================================================
+#  LiveKit 语音容器部署 / 自检
+#
+#  生成物统一落在 voice/runtime/（livekit.yaml 与 docker-compose.yml），
+#  runtime/ 已被 .gitignore 排除。
+#  **不要**把生成物写回仓库里的 voice/livekit.yaml、voice/docker-compose.yml：
+#  那两个是入库模板，写脏后工作区永久 dirty，`git add -A` 就会把真实公网
+#  IP 提交上去（.gitignore 对已跟踪文件无效）。
+#
+#  用法：
+#    ./deploy.sh            # 探测公网 IP → 生成 runtime/ → up -d → 自检
+#    ./deploy.sh --check    # 只自检，不改任何文件
+# ============================================================
+
 cd "$(dirname "$0")"
 MODE="${1:-deploy}"
+
+RUNTIME="runtime"
+YAML_FILE="$RUNTIME/livekit.yaml"
+COMPOSE_FILE="$RUNTIME/docker-compose.yml"
 
 say() { printf '%s\n' "$*"; }
 fail() { say "[FAIL] $*"; exit 1; }
@@ -18,6 +36,17 @@ elif command -v docker-compose >/dev/null 2>&1; then
 else
   fail "缺少 docker compose"
 fi
+
+# 统一走 runtime/ 里的生成物；变量替换读 voice/.env（不读 runtime/.env），
+# 这样密钥只存一份。compose 里 `./livekit.yaml` 会相对 compose 文件所在目录
+# 解析，因此正确指向 runtime/livekit.yaml，而不是入库模板。
+compose() {
+  if [ -s .env ]; then
+    "${DC[@]}" --env-file .env -f "$COMPOSE_FILE" "$@"
+  else
+    "${DC[@]}" -f "$COMPOSE_FILE" "$@"
+  fi
+}
 
 env_ip() {
   [ -s .env ] || return 0
@@ -46,10 +75,12 @@ detect_ip() {
   printf '%s' "$ip"
 }
 
+# 只写 runtime/，绝不碰仓库里的模板文件。
 write_files() {
   local ip="$1"
   umask 077
-  cat > livekit.yaml <<YAML
+  mkdir -p "$RUNTIME"
+  cat > "$YAML_FILE" <<YAML
 port: 7880
 
 rtc:
@@ -61,19 +92,10 @@ rtc:
 logging:
   level: info
 YAML
-  cat > docker-compose.yml <<'YAML'
-services:
-  livekit:
-    image: livekit/livekit-server:v1.13.11
-    container_name: syncwatch-livekit
-    restart: unless-stopped
-    network_mode: host
-    command: --config /etc/livekit.yaml
-    environment:
-      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?LIVEKIT_API_KEY missing in .env}: ${LIVEKIT_API_SECRET:?LIVEKIT_API_SECRET missing in .env}"
-    volumes:
-      - ./livekit.yaml:/etc/livekit.yaml:ro
-YAML
+  # 直接复用入库模板，避免两份 compose 各写一套后逐渐漂移。
+  # 模板里的 `./livekit.yaml` 相对本文件所在目录解析，即 runtime/livekit.yaml。
+  cp docker-compose.yml "$COMPOSE_FILE"
+  say "已生成 $RUNTIME/（不含输出：node_ip 与密钥均不打印）"
 }
 
 write_env() {
@@ -93,8 +115,14 @@ write_env() {
 check() {
   local rc=0 code state image digest version errs
 
+  if [ ! -f "$COMPOSE_FILE" ]; then
+    say "[FAIL] 未找到 $COMPOSE_FILE"
+    say "       先跑一次 ./deploy.sh 生成 runtime/；--check 只做自检，不生成文件。"
+    return 1
+  fi
+
   say "== 容器状态 =="
-  "${DC[@]}" ps || true
+  compose ps || true
   state="$(docker inspect -f '{{.State.Running}}' syncwatch-livekit 2>/dev/null || true)"
   if [ "$state" = "true" ]; then
     say "[PASS] syncwatch-livekit running"
@@ -151,10 +179,10 @@ check() {
   fi
 
   say "== 最近日志 =="
-  "${DC[@]}" logs --tail=40 2>&1 | mask_ip | tail -40 || true
+  compose logs --tail=40 2>&1 | mask_ip | tail -40 || true
 
   say "== 错误扫描 =="
-  errs="$("${DC[@]}" logs --tail=200 2>&1 | mask_ip | grep -iE 'error|fatal|panic|failed|denied' | tail -20 || true)"
+  errs="$(compose logs --tail=200 2>&1 | mask_ip | grep -iE 'error|fatal|panic|failed|denied' | tail -20 || true)"
   if [ -n "$errs" ]; then
     printf '%s\n' "$errs"
   else
@@ -179,13 +207,14 @@ if env_ready; then
 else
   write_env "$ip"
 fi
-"${DC[@]}" up -d
+compose up -d
 say "等待容器启动..."
 sleep 3
 
 rc=0
 check || rc=$?
 say "部署目录: $PWD"
+say "生成物: $RUNTIME/（已 gitignore；仓库模板 voice/livekit.yaml 保持原样，不要写回）"
 say "下一步：确认阿里云安全组放行 7880/tcp、7881/tcp、7882/udp；3478/udp 保持关闭。"
 say "公网可达性与音频链路需在另一网络用客户端验证；本脚本只验证本机监听与容器状态。"
 exit "$rc"

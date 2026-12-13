@@ -16,7 +16,7 @@ Wails v2（Go 后端 + React 前端，WebView2 承载界面）
 | 定位 | 日常观影 | 排障：日志直白 |
 | 协议实现 | `syncclient.go` | `main.go` |
 | 播放内核 | 复用 `windows/mpv/` | `windows/mpv/` |
-| 分发包 | `dist\一起看-windows-v0.5.1.zip` | `dist\一起看-windows-v0.4.zip` |
+| 分发包 | `dist\syncwatch-windows-gui-v1.0.1.zip` | `dist\一起看-windows-console-v1.0.1.zip` |
 
 两份 Go 协议代码**同源但各自独立**，改协议要一起改（连同 `server/main.go`、`Protocol.kt`、`docs/02-同步协议.md`，共五处）。
 同一台 Windows 只能跑一个客户端实例，mpv 的命名管道会抢。
@@ -35,14 +35,15 @@ Wails v2（Go 后端 + React 前端，WebView2 承载界面）
 
 ## 构建
 
-前置：Go 1.22+、Node 18+、Wails CLI（`go install github.com/wailsapp/wails/v2/cmd/wails@latest`）。
+前置：**Go 1.26+**（`wails/v2 v2.17.1` 自身 `go.mod` 要求 `go 1.26.0`，降到 1.22 无效；本机是 1.22–1.25 时 `GOTOOLCHAIN=auto` 会自动下载工具链）、Node 18+、Wails CLI（`go install github.com/wailsapp/wails/v2/cmd/wails@latest`）。
 
 ```bat
 cd gui
 powershell -ExecutionPolicy Bypass -File ..\windows\fetch-mpv.ps1   :: 首次：准备播放内核
+powershell -ExecutionPolicy Bypass -File 工具\fetch-webview2.ps1     :: 首次：下载 WebView2 安装程序（约 2MB，缺它朋友机器可能打不开）
 echo 你的IP:8995 > server.txt                                       :: 预置默认地址（不入库）
 build.bat                                                           :: wails build -platform windows/amd64
-打包.bat                                                             :: 产出 dist\一起看-windows-v0.5.1.zip
+打包.bat                                                             :: 产出 dist\syncwatch-windows-gui-v1.0.1.zip
 ```
 
 `打包.bat` 从 `..\windows\mpv` 复制内核（不重复下载），并在 `server.txt` 存在时一并打进 zip——
