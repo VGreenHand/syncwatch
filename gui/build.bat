@@ -4,7 +4,7 @@ cd /d "%~dp0"
 
 rem ============================================================
 rem  构建 GUI 客户端：wails build -> build\bin\gui.exe
-rem  需要 Go 1.22+ 与 Node 18+；Wails 会自动调用 npm 打包前端
+rem  需要 Go 1.26+ 与 Node 18+；Wails 会自动调用 npm 打包前端
 rem ============================================================
 
 where wails >nul 2>nul
@@ -26,7 +26,7 @@ if errorlevel 1 (
 
 echo.
 if exist "build\bin\gui.exe" (
-    for %%f in ("build\bin\gui.exe") do echo 构建完成：%%~ff  (%%~zf 字节)
+    for %%f in ("build\bin\gui.exe") do echo 构建完成：%%~ff  %%~zf 字节
 ) else (
     echo 未找到产物 build\bin\gui.exe
 )
