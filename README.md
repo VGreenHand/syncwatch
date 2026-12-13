@@ -57,7 +57,7 @@
 
 - 一台有公网 IP 的服务器（云主机即可，Ubuntu / Debian 都行）
 - 参与的人各自持有**同一个版本**的视频文件（时长必须一致）
-- Windows：用分发包时无需安装任何东西（mpv 随包）；要从源码编译则需 Go 1.22+ / Node 18+ / Wails CLI
+- Windows：用分发包时无需安装任何东西（mpv 随包）；要从源码编译则需 Go 1.26+（图形版 `gui/`；控制台版 `windows/` 与服务端 `server/` 只要 1.21+）/ Node 18+ / Wails CLI
 - Android 7.0 以上
 
 ### 1. 起服务端
@@ -102,7 +102,7 @@ cd server && go build -o syncwatch-server . && PORT=8995 ./syncwatch-server
 | 项 | 要求 |
 |---|---|
 | 系统 | Windows 10 1809+ / Windows 11，64 位 |
-| WebView2 运行时 | 界面渲染依赖它。装了 Edge 的机器一般自带；精简系统可能没有——双击「开始一起看.bat」会自动检测并安装（包内 `工具\` 里有微软官方安装程序） |
+| WebView2 运行时 | 界面渲染依赖它。装了 Edge 的机器一般自带；精简系统可能没有——双击「开始一起看.bat」会自动检测并安装。前提是包内 `工具\` 里有 `MicrosoftEdgeWebview2Setup.exe`：该文件被 `.gitignore` 的 `*.exe` 排除、**不入库**，自己构建时先跑 `gui\工具\fetch-webview2.ps1` 下载（约 2 MB），打包会自动带上；缺它**不会**让构建失败，但朋友机器缺 WebView2 时只能按提示手动下载 |
 | 播放内核 | mpv 已打包在 `mpv\` 里，无需另装 |
 | 服务器地址 | 私用包已内置 `server.txt`，解压即用；公开包首次打开填一次，之后记住 |
 
@@ -115,12 +115,15 @@ cd server && go build -o syncwatch-server . && PORT=8995 ./syncwatch-server
 
 #### 自己构建图形版
 
-需要 Go 1.22+、Node 18+、Wails CLI：
+需要 **Go 1.26+**、Node 18+、Wails CLI：
+
+> **为什么是 1.26**：图形版依赖的 `wails/v2 v2.17.1` 自身 `go.mod` 就写着 `go 1.26.0`，把本仓库 `gui/go.mod` 的 `go` 指令降到 1.22 也没用（实测 `GOTOOLCHAIN=local` 下会报 `wails/v2@v2.17.1 requires go >= 1.26.0`）。本机若是 Go 1.22–1.25，默认的 `GOTOOLCHAIN=auto` 会自动下载 1.26 工具链（首次约 100 MB），离线或设成 `GOTOOLCHAIN=local` 时直接失败。
 
 ```bat
 go install github.com/wailsapp/wails/v2/cmd/wails@latest
 cd gui
 powershell -ExecutionPolicy Bypass -File ..\windows\fetch-mpv.ps1   :: 准备播放内核（与命令行版共用同一份 mpv）
+powershell -ExecutionPolicy Bypass -File 工具\fetch-webview2.ps1     :: 下载 WebView2 安装程序（约 2MB，缺它朋友机器可能打不开）
 echo 你的IP:8995 > server.txt                                       :: 预置地址，打包时会带上
 build.bat                                                           :: 等价 wails build -platform windows/amd64
 打包.bat                                                             :: 私用包 dist\一起看-windows-v1.0.1.zip（带 server.txt）
@@ -221,14 +224,46 @@ build.bat        :: 会把 server.txt 里的地址编译进 exe
 
 > 从 v0.6.1 起只有正式签名包；早于 v0.6.0 的 Release APK 是 debug 包，如果装过，需要先卸载再装新包（两者签名不同）。
 
-自己编译：
+自己编译。有**两项一次性准备**，跳过任何一项 `build-apk.bat` 都会直接失败：
+
+**① 配本机工具链路径**（`local-env.bat` 不入库，clone 后没有）：
+
+```bat
+copy local-env.bat.example local-env.bat
+```
+
+再按本机实际位置改三个变量：`JAVA_HOME`（必须是 **JDK 17**，8 或 11 会被 AGP 8.x 拒绝）、`ANDROID_HOME`（需含 `platform-tools`、`platforms;android-34`、`build-tools;34.0.0`）、`GRADLE_BIN`（留空即用工程自带的 gradle wrapper，会自动从腾讯云镜像拉 8.7，**不必另外装 Gradle**）。不配会得到 `[FAIL] JDK 17 not found`。
+
+**② 准备正式签名密钥**（`keystore.properties` 与 `*.jks` 都被 `.gitignore` 排除，clone 后不存在）：
+
+没有这两份文件，`build-apk.bat` 会直接 `[FAIL] Missing signing material`——这是刻意设计：宁可失败，也不产出一个 debug 签名的"正式包"。生成一次即可长期复用：
 
 ```bat
 cd android
-build-apk.bat            :: 产出 dist\一起看-android-v1.0.apk
+keytool -genkeypair -v -keystore keystore\syncwatch-release.jks ^
+  -alias syncwatch -keyalg RSA -keysize 2048 -validity 10950 ^
+  -dname "CN=SyncWatch, OU=Mobile, O=SyncWatch, L=Chengdu, ST=Sichuan, C=CN"
 ```
 
-需要 JDK 17 + Android SDK（compileSdk 34）。构建脚本会自动处理中文路径问题（把工程复制到临时目录再编译），也支持用 `local.properties` 里的 `syncwatch.server` 把默认服务器地址写进 APK。发布包只保留 `arm64-v8a` / `armeabi-v7a`，模拟器需要 x86 时自行在 `app/build.gradle` 的 `abiFilters` 临时放开。
+再建 `android/keystore.properties`（`storeFile` 相对 `android/` 目录）：
+
+```properties
+storeFile=keystore/syncwatch-release.jks
+storePassword=你刚设的密码
+keyAlias=syncwatch
+keyPassword=你刚设的密码
+```
+
+> 丢了 jks 就再也无法给已装用户升级（同包名必须同签名），请离线备份两份并另存密码。细节见 [android/README.md](android/README.md)。
+
+**③ 构建**：
+
+```bat
+cd android
+build-apk.bat            :: 产出 dist\一起看-android-v1.0.1.apk
+```
+
+需要 JDK 17 + Android SDK（compileSdk 34）。构建脚本会自动处理中文路径问题（把工程复制到 `%TEMP%` 下的纯 ASCII 临时目录再编译；**若 `%TEMP%` 本身含中文，这一步仍会失败**），也支持用 `local.properties` 里的 `syncwatch.server` 把默认服务器地址写进 APK。发布包只保留 `arm64-v8a` / `armeabi-v7a`，模拟器需要 x86 时自行在 `app/build.gradle` 的 `abiFilters` 临时放开。
 
 界面流程（v0.5.2-ui 起）：昵称 → 创建房间 / 加入房间（分段切换）→ 选本地视频 → 进房；服务器地址收进「高级设置」，不再挡在主流程上。
 
@@ -371,8 +406,10 @@ syncwatch/
 | `dist/`、`*.exe`、`*.zip`、`*.apk` | 分发包里可能内置了地址 | 本地构建 |
 | `server/.env`、`server/deploy.env` | 部署目标与凭据 | 从对应 `.example` 复制 |
 | `android/local.properties`、`local-env.bat` | 本机 SDK / JDK 绝对路径 | 从对应 `.example` 复制 |
+| `android/keystore.properties`、`android/keystore/` | 正式签名材料，泄漏等于别人能冒充你发版 | **用 `keytool` 自己生成**（不是从 `.example` 复制），命令见[Android 端·自己编译](#3-android-端) |
+| `gui/工具/MicrosoftEdgeWebview2Setup.exe` | 微软官方 WebView2 安装程序（约 2 MB），被 `*.exe` 排除 | 跑 `gui/工具/fetch-webview2.ps1` 下载 |
 
-所有 `.example` 只有占位值，照着填即可。提交前自查一遍（排除回环地址、示例地址和 Win32 版本号这些合法命中，剩下的才需要看）：
+所有 `.example` 只有占位值，照着填即可（**签名密钥是唯一例外**：没有 `.example`，用 `keytool` 现生成）。提交前自查一遍（排除回环地址、示例地址和 Win32 版本号这些合法命中，剩下的才需要看）：
 
 ```bash
 git add -A
@@ -446,7 +483,7 @@ current = position + (now - anchor) * rate      // 仅在 playing 时累加
 
 | 组件 | 版本 | 备注 |
 |------|------|------|
-| Go | 1.21+ | 服务端与 Windows 客户端共用 |
+| Go | 1.21+（图形版 1.26+） | 服务端与控制台版 1.21+ 即可；图形版依赖的 Wails v2.17 自身要求 1.26+ |
 | gorilla/websocket | v1.5.3 | WebSocket 实现 |
 | Docker | 20+ / compose v2 | 服务端部署 |
 | JDK / Gradle | 17 / 8.7 | 构建 Android |
@@ -464,9 +501,9 @@ current = position + (now - anchor) * rate      // 仅在 playing 时累加
 |---|---|---|
 | 服务端二进制 | `cd server && go build -o syncwatch-server .` | 本地 / CI（linux amd64 + arm64） |
 | 图形版 exe | `gui\build.bat`（= `wails build -platform windows/amd64`） | **仅本地** |
-| 图形版 zip | `gui\打包.bat` → `dist\syncwatch-windows-gui-v1.0.zip` | 本地构建；公开版手动附到 Release |
-| 控制台版 zip | `windows\build.bat` + `windows\打包.bat` | 本地 / CI |
-| Android APK | `android\build-apk.bat` → `dist\一起看-android-v1.0.apk` | 本地 / CI |
+| 图形版 zip | `gui\打包.bat` → `dist\syncwatch-windows-gui-v1.0.1.zip`（公开）；私用包 `dist\一起看-windows-v1.0.1.zip`（带地址） | 本地构建；公开版手动附到 Release |
+| 控制台版 zip | `windows\build.bat` + `windows\打包.bat` → `dist\一起看-windows-console-v1.0.1.zip` | 本地；CI 另自行组装 `syncwatch-windows-portable.zip` |
+| Android APK | `android\build-apk.bat` → `dist\一起看-android-v1.0.1.apk` | 本地 / CI |
 | 线上部署 | `server\deploy.sh`（rsync + docker compose） | 仅本地 |
 
 **打 tag 自动发布**：推 `v0.6.1` 这类 tag 后，GitHub Actions 编译服务端（amd64 / arm64）、控制台版 Windows 包、Android APK，并在 Releases 页面建版本。**图形版不在 CI 范围内**（workflow 里没有 Node + Wails 步骤），维护者本地打包成 `syncwatch-windows-gui-<版本>.zip` 后手动附上去——这份包不含 `server.txt`。
