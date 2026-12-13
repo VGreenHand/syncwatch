@@ -122,6 +122,8 @@ echo Uninstall any previous build first: the key changed, so the new
 echo APK cannot upgrade over the old debug-signed install.
 echo Sideloading always keeps the "unknown source" prompt; the virus
 echo warning should be gone once the package is a proper release build.
+echo.
+echo [NOTE] Intermediate build dir: %TEMP%\syncwatch-android-build (about 200 MB, safe to delete)
 exit /b 0
 
 rem ============================================================
