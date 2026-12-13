@@ -145,10 +145,10 @@ build-apk.bat
 
 脚本做了这些事：
 
-1. 按 `JAVA_HOME` → `F:\android-tools\jdk17*` 顺序自动找 JDK 17；
-2. 按 `ANDROID_HOME` → `F:\android-tools\sdk` 找 SDK，并写入临时 `local.properties`；
+1. 按 `local-env.bat` 的 `JAVA_HOME` → `C:\Program Files\Java\jdk-17*` → `C:\Program Files\Eclipse Adoptium\jdk-17*` 顺序自动找 JDK 17（脚本内不写任何本机绝对路径，路径都放 gitignored 的 `local-env.bat`）；
+2. 按 `ANDROID_HOME` → `%LOCALAPPDATA%\Android\Sdk` 找 SDK，并写入临时 `local.properties`；
 3. **把工程复制到纯 ASCII 路径**（`%TEMP%\syncwatch-android-build`）再编译 —— AGP 不接受含中文的项目路径，这是踩过的坑；
-4. 产物拷到 `dist\一起看-android-v1.0.apk`（release 签名，可直接侧载）。
+4. 产物拷到 `dist\一起看-android-v1.0.1.apk`（release 签名，可直接侧载）。
 
 ### 单元测试
 
