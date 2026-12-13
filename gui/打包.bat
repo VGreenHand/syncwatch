@@ -22,9 +22,12 @@ if /i "%~1"=="public" (
     set "WITH_SERVER=1"
 )
 
-if not exist "build\bin\gui.exe" (
-    echo 未找到 build\bin\gui.exe，先编译...
-    call build.bat
+echo [0/3] 编译（每次打包都重编，避免把旧 exe 打进 zip）...
+call build.bat <nul
+if errorlevel 1 (
+    echo 编译失败，无法打包
+    pause
+    exit /b 1
 )
 if not exist "build\bin\gui.exe" (
     echo 编译失败，无法打包

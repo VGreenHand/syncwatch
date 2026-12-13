@@ -232,7 +232,7 @@ build.bat        :: 会把 server.txt 里的地址编译进 exe
 copy local-env.bat.example local-env.bat
 ```
 
-再按本机实际位置改三个变量：`JAVA_HOME`（必须是 **JDK 17**，8 或 11 会被 AGP 8.x 拒绝）、`ANDROID_HOME`（需含 `platform-tools`、`platforms;android-34`、`build-tools;34.0.0`）、`GRADLE_BIN`（留空即用工程自带的 gradle wrapper，会自动从腾讯云镜像拉 8.7，**不必另外装 Gradle**）。不配会得到 `[FAIL] JDK 17 not found`。
+再按本机实际位置改下面几个变量（前三个必填，后两个按需）：`JAVA_HOME`（必须是 **JDK 17**，8 或 11 会被 AGP 8.x 拒绝）、`ANDROID_HOME`（需含 `platform-tools`、`platforms;android-34`、`build-tools;34.0.0`）、`GRADLE_BIN`（留空即用工程自带的 gradle wrapper，会自动从腾讯云镜像拉 8.7，**不必另外装 Gradle**）；`GOROOT` 与 `GOPROXY` 一般不用改（只在自定义 Go 安装位置或内网镜像时需要）。不配会得到 `[FAIL] JDK 17 not found`。
 
 **② 准备正式签名密钥**（`keystore.properties` 与 `*.jks` 都被 `.gitignore` 排除，clone 后不存在）：
 
@@ -240,6 +240,7 @@ copy local-env.bat.example local-env.bat
 
 ```bat
 cd android
+mkdir keystore
 keytool -genkeypair -v -keystore keystore\syncwatch-release.jks ^
   -alias syncwatch -keyalg RSA -keysize 2048 -validity 10950 ^
   -dname "CN=SyncWatch, OU=Mobile, O=SyncWatch, L=Chengdu, ST=Sichuan, C=CN"

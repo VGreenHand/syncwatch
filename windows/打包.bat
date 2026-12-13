@@ -17,7 +17,7 @@ rem  under chcp 65001 and can truncate the following line mid-character.
 rem ============================================================
 
 echo [1/3] 编译 syncwatch-win.exe ...
-call build.bat
+call build.bat <nul
 if errorlevel 1 (
     echo ❌ 编译失败，无法打包（不会打旧二进制）
     pause
