@@ -167,3 +167,13 @@ export const IconForward10 = ({ size, className }: P) => (
     <path d="M3 6.5v11L10.5 12 3 6.5z" fill="currentColor" stroke="none" />
   </svg>
 )
+
+/* ---------- v1.0.1 窗口置顶（issue #9） ---------- */
+
+/** 图钉：表示"窗口保持最前"。 */
+export const IconPin = ({ size, className }: P) => (
+  <svg {...baseThin(size)} className={className}>
+    <path d="M9.5 3.5h5l-1 6 3 2.5v1.5h-9V12l3-2.5-1-6z" />
+    <path d="M12 13.5V21" />
+  </svg>
+)

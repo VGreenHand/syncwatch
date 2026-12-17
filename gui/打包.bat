@@ -9,7 +9,7 @@ rem    打包.bat public   -> 公开包 dist\syncwatch-windows-gui-v1.0.1.zip（不含 s
 rem  内含 GUI 主程序 + mpv + WebView2 安装包，解压双击「开始一起看.bat」即可
 rem ============================================================
 
-set "VER=v1.0.1"
+set "VER=v1.0.2"
 set "DIST=%~dp0..\dist"
 set "MPV_SRC=%~dp0..\windows\mpv"
 set "STAGE=%TEMP%\syncwatch-gui-pkg"

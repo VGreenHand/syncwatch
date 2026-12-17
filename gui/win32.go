@@ -37,6 +37,7 @@ var (
 	pGetClientRect            = user32.NewProc("GetClientRect")
 	pGetClassNameW            = user32.NewProc("GetClassNameW")
 	pShowWindow               = user32.NewProc("ShowWindow")
+	pSetForegroundWindow      = user32.NewProc("SetForegroundWindow")
 	pPeekMessageW             = user32.NewProc("PeekMessageW")
 	pTranslateMessage         = user32.NewProc("TranslateMessage")
 	pDispatchMessageW         = user32.NewProc("DispatchMessageW")

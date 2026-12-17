@@ -11,8 +11,8 @@ android {
         applicationId "com.syncwatch.app"
         minSdk 24
         targetSdk 34
-        versionCode 12
-        versionName "1.0.1"
+        versionCode 13
+        versionName "1.0.2"
 
         // 默认服务器地址：写在 local.properties 的 syncwatch.server（该文件不入库）
         // 这样换服务器不用改代码，也不会把私人地址提交到仓库
@@ -21,7 +21,11 @@ android {
         // LiveKit 的 WebRTC 原生库每个 ABI 都有 10 MB 以上，四套全打会到 60 MB。
         // 发布包只保留真机 ABI（arm64 + armv7）；模拟器调试时在本地临时放开 x86_64。
         ndk {
-            abiFilters 'arm64-v8a', 'armeabi-v7a'
+            // 默认发布 ABI（arm64 + armv7）；本地模拟器联调时可传 -Psyncwatch.abi=x86_64 临时放开
+            // （x86_64 仅用于调试测试，不要带进正式发布包）
+            def abis = (project.findProperty('syncwatch.abi') ?: 'arm64-v8a,armeabi-v7a')
+                .toString().split(',').collect { it.trim() }.findAll { it }
+            abiFilters(*abis)
         }
     }
 
@@ -44,7 +48,9 @@ android {
                 // minSdk 24 = Android 7.0，v2 已够用（AGP 在 minSdk>=24 时会忽略 v1，
                 // 反而避开 v1 的 Janus 漏洞）；v3 供密钥轮换与新系统校验。
                 // v4 只有 adb install 增量分发才需要，这里不开。
-                enableV1Signing true
+                // issue #8：v1（JAR 签名）显式关掉——老式 JAR 签名既挡不住 Janus 类篡改，
+                // 又会被部分安全软件当成"老旧/不完整签名"的加分项；现在的包只走 v2 + v3。
+                enableV1Signing false
                 enableV2Signing true
                 enableV3Signing true
             }

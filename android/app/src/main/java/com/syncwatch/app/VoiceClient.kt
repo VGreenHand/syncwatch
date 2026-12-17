@@ -36,8 +36,8 @@ class VoiceClient(context: Context) {
         private const val TAG = "VoiceClient"
 
         // 语音滑杆百分比上限，与布局里的 SeekBar max 保持一致。
-        const val MAX_GAIN_PCT = 200
-        private const val MAX_GAIN = MAX_GAIN_PCT / 100.0
+        // 取值统一由 VoiceCallControl 定义（issue #6 / #7），避免三处各写一个 200。
+        const val MAX_GAIN_PCT = VoiceCallControl.MAX_PCT
     }
 
     private val appContext = context.applicationContext
@@ -49,9 +49,10 @@ class VoiceClient(context: Context) {
     @Volatile
     private var remoteAudioMuted = false
 
-    // 远端语音相对增益：1.0 为原始音量，只在 0–2 之间放大/衰减，不改变对方麦克风。
+    // 远端语音相对增益（百分比 0–200，100 为原始音量）：
+    // 只在 0–2 之间放大/衰减，不改变对方麦克风。真正换算成倍数交给 VoiceCallControl。
     @Volatile
-    private var remoteGainLevel = 1.0
+    private var remoteGainPct = VoiceCallControl.DEFAULT_PCT
 
     fun connect(url: String, token: String, listener: Listener) {
         disconnect()
@@ -83,7 +84,7 @@ class VoiceClient(context: Context) {
                         Log.i(
                             TAG,
                             "remote audio subscribed from $name " +
-                                "muted=$remoteAudioMuted gain=$remoteGainLevel"
+                                "muted=$remoteAudioMuted gainPct=$remoteGainPct"
                         )
                         listener.onRemoteAudioSubscribed(name)
                     }
@@ -129,34 +130,36 @@ class VoiceClient(context: Context) {
             Log.i(TAG, "remote audio muted=$muted (no room yet, will apply on subscribe)")
             return
         }
-        r.remoteParticipants.values.forEach { participant ->
-            participant.audioTrackPublications.forEach { (_, track) ->
-                (track as? RemoteAudioTrack)?.setVolume(remoteGain())
-            }
-        }
-        Log.i(TAG, "remote audio muted=$muted gain=$remoteGainLevel")
+        applyGainToRemotes(r)
+        Log.i(TAG, "remote audio muted=$muted gainPct=$remoteGainPct")
     }
 
     /**
-     * 调整远端语音相对增益（0–2，1 为原始音量）。
+     * 调整远端语音音量（百分比 0–200，100 为原始音量；issue #7）。
      * 只改本机播放音量，不改变对方麦克风或房间内其他人的声音。
      */
-    fun setRemoteGain(level: Double) {
-        remoteGainLevel = level.coerceIn(0.0, MAX_GAIN)
+    fun setRemoteGain(pct: Int) {
+        remoteGainPct = VoiceCallControl.clampPct(pct)
         val r = room
         if (r == null) {
-            Log.i(TAG, "remote audio gain=$remoteGainLevel (no room yet, will apply on subscribe)")
+            Log.i(TAG, "remote audio gainPct=$remoteGainPct (no room yet, will apply on subscribe)")
             return
         }
-        r.remoteParticipants.values.forEach { participant ->
-            participant.audioTrackPublications.forEach { (_, track) ->
-                (track as? RemoteAudioTrack)?.setVolume(remoteGain())
-            }
-        }
-        Log.i(TAG, "remote audio gain=$remoteGainLevel")
+        applyGainToRemotes(r)
+        Log.i(TAG, "remote audio gainPct=$remoteGainPct")
     }
 
-    private fun remoteGain(): Double = if (remoteAudioMuted) 0.0 else remoteGainLevel
+    /** 把当前 mute + 音量写到房间里的每条远端音轨上（0 音量 = 静音）。 */
+    private fun applyGainToRemotes(r: Room) {
+        val gain = remoteGain()
+        r.remoteParticipants.values.forEach { participant ->
+            participant.audioTrackPublications.forEach { (_, track) ->
+                (track as? RemoteAudioTrack)?.setVolume(gain)
+            }
+        }
+    }
+
+    private fun remoteGain(): Double = VoiceCallControl.effectiveGain(remoteAudioMuted, remoteGainPct)
 
     fun setMicrophoneEnabled(enabled: Boolean, onResult: (Boolean, String?) -> Unit = { _, _ -> }) {
         val r = room

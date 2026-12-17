@@ -18,6 +18,8 @@ export function GetLogs():Promise<string>;
 
 export function GetState():Promise<Record<string, any>>;
 
+export function HideToTray():Promise<void>;
+
 export function JoinRoom(arg1:string,arg2:string,arg3:string):Promise<Record<string, any>>;
 
 export function LeaveRoom():Promise<void>;
@@ -28,15 +30,21 @@ export function LogMsg(arg1:string):Promise<void>;
 
 export function PingServer(arg1:string):Promise<Record<string, any>>;
 
+export function RequestQuit():Promise<void>;
+
 export function SaveConfig(arg1:main.Config):Promise<void>;
 
 export function Seek(arg1:number):Promise<void>;
+
+export function SetAlwaysOnTop(arg1:boolean):Promise<boolean>;
 
 export function SetRate(arg1:number):Promise<void>;
 
 export function SetVideoRect(arg1:number,arg2:number,arg3:number,arg4:number,arg5:number,arg6:number):Promise<void>;
 
 export function SetVolume(arg1:number):Promise<void>;
+
+export function ShowMainWindow():Promise<void>;
 
 export function ShowVideoHost(arg1:boolean):Promise<void>;
 

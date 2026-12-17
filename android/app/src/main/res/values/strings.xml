@@ -21,4 +21,12 @@
     <string name="members">成员</string>
     <string name="fullscreen">全屏</string>
     <string name="speed">倍速</string>
+
+    <!-- v1.0.1 issue #6 / #7：语音开关 + 通话音量合并控件 -->
+    <string name="voice_call_title">语音通话</string>
+    <string name="voice_call_on">已开启</string>
+    <string name="voice_call_off">已关闭</string>
+    <string name="voice_volume_label">通话音量</string>
+    <string name="voice_volume_default">通话音量 100%</string>
+    <string name="voice_panel_open">语音通话音量与开关</string>
 </resources>

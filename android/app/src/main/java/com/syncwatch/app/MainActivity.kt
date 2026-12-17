@@ -149,7 +149,9 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private var voiceToken = ""
     private var hadHeadsetOutput = false
     private var voiceMuted = false
-    private var voiceGainPct = 100
+    private var voiceGainPct = VoiceCallControl.DEFAULT_PCT
+    // issue #6 / #7：语音通话关掉再打开时恢复到这个音量（记忆值 <= 0 时回默认 100%）
+    private var lastVoiceGainPct = VoiceCallControl.DEFAULT_PCT
 
     private var fileUri: Uri? = null
     private var fileName = ""
@@ -321,8 +323,8 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         etServer.setText(cfg.getString("server", BuildConfig.DEFAULT_SERVER))
         etName.setText(cfg.getString("name", ""))
         etRoom.setText(cfg.getString("room", ""))
-        val savedVoiceGain = cfg.getInt("voiceGainPct", 100)
-        voiceGainSeek.progress = savedVoiceGain
+        val savedVoiceGain = cfg.getInt("voiceGainPct", VoiceCallControl.DEFAULT_PCT)
+        voiceGainSeek.progress = VoiceCallControl.clampPct(savedVoiceGain)
         applyVoiceGain(savedVoiceGain)
 
         gestureController = PlayerGestureController(this, gestureLayer, this)
@@ -456,7 +458,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
 
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
                 // 拖动结束才落盘：以前每动 1% 都写一次 SharedPreferences，拖到底会写上百次。
-                cfg.edit().putInt("voiceGainPct", voiceGainPct).apply()
+                persistVoiceGain()
             }
         })
     }
@@ -1044,14 +1046,53 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         val client = voiceClient ?: VoiceClient(this).also { voiceClient = it }
         // 重连后沿用本机静音状态，避免恢复连接时对方声音突然外放。
         client.setRemoteAudioMuted(voiceMuted)
-        client.setRemoteGain(voiceGainPct / 100.0)
+        client.setRemoteGain(voiceGainPct)
         client.connect(voiceUrl, voiceToken, voiceListener)
     }
 
     private fun applyVoiceGain(progress: Int) {
-        voiceGainPct = progress.coerceIn(0, VoiceClient.MAX_GAIN_PCT)
+        voiceGainPct = VoiceCallControl.clampPct(progress)
+        if (voiceGainPct > 0) lastVoiceGainPct = voiceGainPct
+        // 抽屉里的滑杆与控制条里的合并控件读写同一份状态，两边一起刷新
         voiceGainLabel.text = "对方语音音量 $voiceGainPct%"
-        voiceClient?.setRemoteGain(voiceGainPct / 100.0)
+        voiceGainSeek.progress = voiceGainPct
+        voiceClient?.setRemoteGain(voiceGainPct)
+        syncVoicePanelUi()
+    }
+
+    /** 把"开关 + 音量"的当前值推给控制条里的合并控件（issue #6 / #7）。 */
+    private fun syncVoicePanelUi() {
+        playerControl.setVoiceState(
+            VoiceCallControl.isEnabled(voiceMuted, voiceGainPct),
+            voiceGainPct
+        )
+    }
+
+    /** 音量落盘（拖完滑杆/拨开关各调一次，避免每动 1% 写一次 SharedPreferences）。 */
+    private fun persistVoiceGain() {
+        cfg.edit().putInt("voiceGainPct", voiceGainPct).apply()
+    }
+
+    /**
+     * 语音通话开关（issue #6：与通话音量滑杆合并成同一个控件）。
+     *   - 关：本机静音对方语音（不动麦克风、不退房、不通知对方）；
+     *   - 开：解除静音，音量为 0 时恢复到上次的音量。
+     */
+    private fun setVoiceCallEnabled(on: Boolean) {
+        if (!voiceEnabled) return
+        val nextPct = VoiceCallControl.pctAfterToggle(voiceGainPct, on, lastVoiceGainPct)
+        voiceMuted = !on
+        voiceClient?.setRemoteAudioMuted(voiceMuted)
+        if (nextPct != voiceGainPct) {
+            voiceGainPct = nextPct
+            if (nextPct > 0) lastVoiceGainPct = nextPct
+            voiceGainLabel.text = "对方语音音量 $voiceGainPct%"
+            voiceGainSeek.progress = voiceGainPct
+            voiceClient?.setRemoteGain(voiceGainPct)
+            persistVoiceGain()
+        }
+        updateMicUi()
+        showNotice(if (on) "语音通话已开启" else "语音通话已关闭")
     }
 
     private fun toggleVoiceMic() {
@@ -1099,10 +1140,9 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
 
     private fun toggleVoiceMute() {
         if (!voiceEnabled) return
-        voiceMuted = !voiceMuted
-        voiceClient?.setRemoteAudioMuted(voiceMuted)
-        updateMicUi()
-        showNotice(if (voiceMuted) "已静音对方语音" else "已恢复对方语音")
+        // issue #6：控制条上的快捷静音与语音面板里的开关必须是同一份状态，统一从这里改
+        val enabled = VoiceCallControl.isEnabled(voiceMuted, voiceGainPct)
+        setVoiceCallEnabled(!enabled)
     }
 
     private fun updateMicUi() {
@@ -1113,6 +1153,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         val gainVisibility = if (voiceEnabled) View.VISIBLE else View.GONE
         voiceGainLabel.visibility = gainVisibility
         voiceGainSeek.visibility = gainVisibility
+        syncVoicePanelUi()
     }
 
     private fun hasHeadsetOutput(): Boolean = try {
@@ -1189,6 +1230,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         playerControl.setVoiceVisible(false)
         playerControl.setMicOn(false)
         playerControl.setRemoteMuted(false)
+        playerControl.setVoiceState(false, voiceGainPct)
     }
 
     // ======================== 控制层回调 ========================
@@ -1264,6 +1306,21 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
 
     override fun onToggleVoiceMic() {
         toggleVoiceMic()
+    }
+
+    override fun onToggleVoiceEnabled(on: Boolean) {
+        setVoiceCallEnabled(on)
+    }
+
+    override fun onVoiceVolumeChange(pct: Int) {
+        if (!voiceEnabled) return
+        applyVoiceGain(pct)
+        // 合并控件的开关与滑杆共用一份状态：把音量滑到 0 就等于关掉语音
+        if (voiceMuted && voiceGainPct > 0) {
+            voiceMuted = false
+            voiceClient?.setRemoteAudioMuted(false)
+        }
+        syncVoicePanelUi()
     }
 
     override fun onToggleVoiceMute() {

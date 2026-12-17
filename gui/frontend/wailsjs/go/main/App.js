@@ -34,6 +34,10 @@ export function GetState() {
   return window['go']['main']['App']['GetState']();
 }
 
+export function HideToTray() {
+  return window['go']['main']['App']['HideToTray']();
+}
+
 export function JoinRoom(arg1, arg2, arg3) {
   return window['go']['main']['App']['JoinRoom'](arg1, arg2, arg3);
 }
@@ -54,12 +58,20 @@ export function PingServer(arg1) {
   return window['go']['main']['App']['PingServer'](arg1);
 }
 
+export function RequestQuit() {
+  return window['go']['main']['App']['RequestQuit']();
+}
+
 export function SaveConfig(arg1) {
   return window['go']['main']['App']['SaveConfig'](arg1);
 }
 
 export function Seek(arg1) {
   return window['go']['main']['App']['Seek'](arg1);
+}
+
+export function SetAlwaysOnTop(arg1) {
+  return window['go']['main']['App']['SetAlwaysOnTop'](arg1);
 }
 
 export function SetRate(arg1) {
@@ -72,6 +84,10 @@ export function SetVideoRect(arg1, arg2, arg3, arg4, arg5, arg6) {
 
 export function SetVolume(arg1) {
   return window['go']['main']['App']['SetVolume'](arg1);
+}
+
+export function ShowMainWindow() {
+  return window['go']['main']['App']['ShowMainWindow']();
 }
 
 export function ShowVideoHost(arg1) {

@@ -2,7 +2,7 @@
 
 Kotlin + Media3(ExoPlayer) + OkHttp WebSocket，minSdk 24（Android 7.0+），仅 APK 侧载分发。
 
-> 当前版本 **1.0.0**（versionCode 11）：在 0.6.2 的基础上增加**平板专用横屏界面**——`smallestScreenWidthDp ≥ 600` 判为平板、整个应用固定横屏、首页“左表单 + 右品牌区”、播放页“左视频 + 右 340dp 常驻信息栏”、全屏隐藏右栏且退出仍为横屏。手机端界面与手势逐项不变。
+> 当前版本 **1.0.2**（versionCode 13）：在 1.0.1 的基础上补齐语音通话控件入口（控制条「滑杆」图标打开合并后的开关 + 0–200% 音量；Android 端新增 `VoiceCallControl` 统一逻辑）、修正界面文案与安装包签名配置；1.0.0 起引入**平板专用横屏界面**——`smallestScreenWidthDp ≥ 600` 判为平板、整个应用固定横屏、首页“左表单 + 右品牌区”、播放页“左视频 + 右 340dp 常驻信息栏”、全屏隐藏右栏且退出仍为横屏。手机端界面与手势逐项不变。
 > 服务端与同步协议未变，可以和 v0.6.x 手机、v0.5.1 与 v1.0 的 Windows 客户端直接互通。
 
 ## 安装
@@ -75,7 +75,7 @@ Kotlin + Media3(ExoPlayer) + OkHttp WebSocket，minSdk 24（Android 7.0+），�
 - **屏幕常亮**：播放期间自动保持
 - 亮度、音量只影响本机，不会同步给其他成员
 - 可选内置语音：控制条有麦克风与「静音对方」按钮，未配置 LiveKit 时不显示
-- 语音音量：成员面板底部有「对方语音音量」滑杆（0–200%，默认 100%），只改本机播放音量、不改变对方麦克风；语音走通话音量流，滑杆与系统通话音量叠加，超过 100% 属于数字放大
+- 语音开关与音量（v1.0.1）：控制条上「滑杆」图标点开就是合并后的「语音通话」控件（一个开关 + 一条 0–200% 滑杆，默认 100%），只改本机播放音量、不改变对方麦克风；语音走通话音量流，滑杆与系统通话音量叠加，超过 100% 属于数字放大。以前它只在手机全屏的成员抽屉里，平板与非全屏播放时没有入口，现在统一放进控制条
 
 ### 平板
 
@@ -148,7 +148,7 @@ build-apk.bat
 1. 按 `local-env.bat` 的 `JAVA_HOME` → `C:\Program Files\Java\jdk-17*` → `C:\Program Files\Eclipse Adoptium\jdk-17*` 顺序自动找 JDK 17（脚本内不写任何本机绝对路径，路径都放 gitignored 的 `local-env.bat`）；
 2. 按 `ANDROID_HOME` → `%LOCALAPPDATA%\Android\Sdk` 找 SDK，并写入临时 `local.properties`；
 3. **把工程复制到 `%TEMP%\syncwatch-android-build`** 再编译 —— 早期是为了绕开 AGP 的中文路径检查；现在仓库在 `android/gradle.properties` 里**默认开了 `android.overridePathCheck=true`**，所以项目路径或 `%TEMP%` 含中文也能构建（该选项 AGP 标记为 experimental，构建时会打一条 `WARNING ... is experimental`，可忽略）。这一步保留下来还有个好处：不在源码树里留 `build/`、`.gradle/` 中间产物；
-4. 产物拷到 `dist\一起看-android-v1.0.1.apk`（release 签名，可直接侧载）。
+4. 产物拷到 `dist\一起看-android-v1.0.2.apk`（release 签名，可直接侧载）。
 
 ### 单元测试
 

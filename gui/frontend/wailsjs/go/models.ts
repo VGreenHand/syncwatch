@@ -8,6 +8,8 @@ export namespace main {
 	    ducking?: boolean;
 	    micDeviceId?: string;
 	    speakerDeviceId?: string;
+	    alwaysOnTop?: boolean;
+	    closeToTray?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Config(source);
@@ -22,6 +24,8 @@ export namespace main {
 	        this.ducking = source["ducking"];
 	        this.micDeviceId = source["micDeviceId"];
 	        this.speakerDeviceId = source["speakerDeviceId"];
+	        this.alwaysOnTop = source["alwaysOnTop"];
+	        this.closeToTray = source["closeToTray"];
 	    }
 	}
 
