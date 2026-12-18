@@ -59,7 +59,31 @@ uses-permission#android.permission.ACCESS_NETWORK_STATE
 4. 想彻底摆脱这类提示只有两条路：上架应用商店（需要软著/资质），或走企业/内部签名
    分发（MDM 受信证书）。两者都超出本轮范围，属于后续动作。
 
+## 3.1 v1.0.3 补充排查：被漏掉的录屏服务组件（2026-12-18）
+
+v1.0.2 装机后仍被腾讯手机管家报 `Android.Virus.Gray.BulimiaTGen.F.EYXW.Malware`（风险等级高、标签「恶意行为」）。对 v1.0.2 正式包做二次审计后发现：
+
+- **合并清单里仍有一个录屏前台服务**：`io.livekit.android.room.track.screencapture.ScreenCaptureService`（`foregroundServiceType=mediaProjection`，`enabled=true`、`stopWithTask=true`），随 `io.livekit:livekit-android:2.30.0` 的 AAR 清单一并合并进包。
+- **根因**：上一轮只对 `CAMERA` / `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_MEDIA_PROJECTION` 三条 **uses-permission** 做了 `tools:node="remove"`，而 `<service>` **组件本身**没有移除——权限删了组件还在。
+- **它完全没用**：全仓无 `MediaProjection` / 录屏调用，`VoiceClient` 连接参数 `audio=false, video=false`，只走麦克风语音；组件从未被启动。但静态扫描器会把「语音/视频类 App 携带录屏服务」当作高危特征。
+- **修复（v1.0.3）**：在 `AndroidManifest.xml` 的 `<application>` 内新增
+
+  ```xml
+  <service
+      android:name="io.livekit.android.room.track.screencapture.ScreenCaptureService"
+      tools:node="remove" />
+  ```
+
+- **实测验证**（临时目录完整 Gradle `assembleRelease`）：
+  - 修复前基线包合并清单含 `ScreenCaptureService`，修复后**不存在**（全清单无任何 `<service>`）；
+  - `uses-permission` 列表仍为 7 条，逐条与修复前一致（`INTERNET` / `ACCESS_NETWORK_STATE` / `WAKE_LOCK` / `RECORD_AUDIO` / livekit 的 `BLUETOOTH`(≤30)、`MODIFY_AUDIO_SETTINGS`、`DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`）；
+  - 正式包仍为 v2+v3 签名、非 debuggable、无 `usesCleartextTraffic`；证书指纹不变（同密钥可覆盖升级）。
+- **如实说明**：本项目当前 `minifyEnabled false`（未开 R8），LiveKit SDK 的 `ScreenCapture*` 类仍留在 dex 中，只是没有任何清单声明与调用入口；要连 dex 死类一起删需开启混淆并做真机语音回归，本轮未做。
+- **仍然不能保证根治**：`BulimiaTGen` 是腾讯病毒库对自签名/未知来源包的已知误报家族（云端证书信誉机制），甚至存在「头两天正常、之后统一打标」的案例。源码侧可消除的高危特征已清完，剩余只能靠误报申诉加白（见 §3 第 3 条）或上架商店。
+
 ## 4. 还没做（留给后续）
 
-- `versionCode` 已在 v1.0.2 抬到 13（`versionName "1.0.2"`），`android/build-apk.bat` 的 `VER` 也同步为 `v1.0.2`。
+- `versionCode` 已在 v1.0.3 抬到 14（`versionName "1.0.3"`），`android/build-apk.bat` 的 `VER` 也同步为 `v1.0.3`。
 - 没有在真机上复测"安装是否还提示风险"（本机无 Android 设备，模拟器不产生这类提示）。
+- 未向腾讯误报申诉平台提交 v1.0.3 样本复测；`BulimiaTGen` 检测名是否消除最终以云端判定为准。
+- 未开启 R8/混淆（dex 中仍保留未使用的 LiveKit 录屏类，见 §3.1）。

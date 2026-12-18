@@ -16,7 +16,7 @@ Wails v2（Go 后端 + React 前端，WebView2 承载界面）
 | 定位 | 日常观影 | 排障：日志直白 |
 | 协议实现 | `syncclient.go` | `main.go` |
 | 播放内核 | 复用 `windows/mpv/` | `windows/mpv/` |
-| 分发包 | `dist\syncwatch-windows-gui-v1.0.2.zip` | `dist\一起看-windows-console-v1.0.1.zip` |
+| 分发包 | `dist\syncwatch-windows-gui-v1.0.3.zip` | `dist\一起看-windows-console-v1.0.1.zip` |
 
 两份 Go 协议代码**同源但各自独立**，改协议要一起改（连同 `server/main.go`、`Protocol.kt`、`docs/02-同步协议.md`，共五处）。
 同一台 Windows 只能跑一个客户端实例，mpv 的命名管道会抢。
@@ -43,7 +43,7 @@ powershell -ExecutionPolicy Bypass -File ..\windows\fetch-mpv.ps1   :: 首次：
 powershell -ExecutionPolicy Bypass -File 工具\fetch-webview2.ps1     :: 首次：下载 WebView2 安装程序（约 2MB，缺它朋友机器可能打不开）
 echo 你的IP:8995 > server.txt                                       :: 预置默认地址（不入库）
 build.bat                                                           :: wails build -platform windows/amd64
-打包.bat                                                             :: 产出 dist\syncwatch-windows-gui-v1.0.2.zip
+打包.bat                                                             :: 产出 dist\syncwatch-windows-gui-v1.0.3.zip
 ```
 
 `打包.bat` 从 `..\windows\mpv` 复制内核（不重复下载），并在 `server.txt` 存在时一并打进 zip——

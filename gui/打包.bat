@@ -4,12 +4,12 @@ cd /d "%~dp0"
 
 rem ============================================================
 rem  打包 Windows 图形版
-rem    打包.bat          -> 私用包 dist\一起看-windows-v1.0.1.zip（含 server.txt，朋友解压即用）
-rem    打包.bat public   -> 公开包 dist\syncwatch-windows-gui-v1.0.1.zip（不含 server.txt）
+rem    打包.bat          -> 私用包 dist\一起看-windows-v1.0.3.zip（含 server.txt，朋友解压即用）
+rem    打包.bat public   -> 公开包 dist\syncwatch-windows-gui-v1.0.3.zip（不含 server.txt）
 rem  内含 GUI 主程序 + mpv + WebView2 安装包，解压双击「开始一起看.bat」即可
 rem ============================================================
 
-set "VER=v1.0.2"
+set "VER=v1.0.3"
 set "DIST=%~dp0..\dist"
 set "MPV_SRC=%~dp0..\windows\mpv"
 set "STAGE=%TEMP%\syncwatch-gui-pkg"

@@ -21,7 +21,7 @@ rem  Keep this file ASCII-only: cmd.exe mis-parses UTF-8 text in
 rem  rem/echo lines and silently truncates the surrounding tokens.
 rem ============================================================
 
-set "VER=v1.0.2"
+set "VER=v1.0.3"
 set "BUILD=%TEMP%\syncwatch-android-build"
 
 rem ---------- 0. local toolchain paths (optional) ----------
@@ -118,10 +118,10 @@ echo [5/5] Done
 for %%f in ("%OUT%") do echo.
 for %%f in ("%OUT%") do echo [OK] %%~ff  (%%~zf bytes)
 echo.
-echo Uninstall any previous build first: the key changed, so the new
-echo APK cannot upgrade over the old debug-signed install.
-echo Sideloading always keeps the "unknown source" prompt; the virus
-echo warning should be gone once the package is a proper release build.
+echo Same release key as v1.0.x: installs over an older release build directly.
+echo Only old debug-signed installs need uninstalling first.
+echo Sideloading always keeps the "unknown source" prompt; virus warnings
+echo from self-signed builds can be reduced but never guaranteed gone.
 echo.
 echo [NOTE] Intermediate build dir: %TEMP%\syncwatch-android-build (about 200 MB, safe to delete)
 exit /b 0

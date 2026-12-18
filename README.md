@@ -11,7 +11,7 @@
 <img alt="license" src="https://img.shields.io/badge/license-MIT-green">
 </p>
 
-> **当前版本：v1.0.2** —— 修复 GitHub Issues #4–#10，并重做「说话时压低影片音量」检测。产物见 [Releases](https://github.com/yangnicejin/syncwatch/releases) 或本地 `dist/`（旧版本保留在 `dist/archive/`）。
+> **当前版本：v1.0.3** —— 移除 LiveKit SDK 合并进 Android 正式包的录屏服务组件（issue #8 报毒补充排查），并同步重打各端产物。产物见 [Releases](https://github.com/yangnicejin/syncwatch/releases) 或本地 `dist/`（旧版本保留在 `dist/archive/`）。
 
 ---
 
@@ -128,8 +128,8 @@ powershell -ExecutionPolicy Bypass -File ..\windows\fetch-mpv.ps1   :: 准备播
 powershell -ExecutionPolicy Bypass -File 工具\fetch-webview2.ps1     :: 下载 WebView2 安装程序（约 2MB，缺它朋友机器可能打不开）
 echo 你的IP:8995 > server.txt                                       :: 预置地址，打包时会带上
 build.bat                                                           :: 等价 wails build -platform windows/amd64
-打包.bat                                                             :: 私用包 dist\一起看-windows-v1.0.2.zip（带 server.txt）
-打包.bat public                                                      :: 公开包 dist\syncwatch-windows-gui-v1.0.2.zip（不带）
+打包.bat                                                             :: 私用包 dist\一起看-windows-v1.0.3.zip（带 server.txt）
+打包.bat public                                                      :: 公开包 dist\syncwatch-windows-gui-v1.0.3.zip（不带）
 ```
 
 解压后双击 `开始一起看.bat`。包内若带 `server.txt` 会自动读取；不带则首次打开点右上角齿轮填 `1.2.3.4:8995`，填完可点「测试连接」确认。
@@ -263,7 +263,7 @@ keyPassword=你刚设的密码
 
 ```bat
 cd android
-build-apk.bat            :: 产出 dist\一起看-android-v1.0.2.apk
+build-apk.bat            :: 产出 dist\一起看-android-v1.0.3.apk
 ```
 
 需要 JDK 17 + Android SDK（compileSdk 34）。构建脚本会先把工程复制到 `%TEMP%` 下再编译；项目在 `android/gradle.properties` 里开了 `android.overridePathCheck=true`，所以**即使 `%TEMP%` 或用户名含中文也能构建**（实测 57 秒通过）——该选项被 AGP 标记为 experimental，构建时会打一条 `WARNING: ... is experimental`，可以忽略。也支持用 `local.properties` 里的 `syncwatch.server` 把默认服务器地址写进 APK。发布包只保留 `arm64-v8a` / `armeabi-v7a`。本地用模拟器（x86_64）联调时可在 gradle 命令后加 `-Psyncwatch.abi=x86_64` 临时放开 ABI，不需要改源码。
@@ -506,17 +506,17 @@ current = position + (now - anchor) * rate      // 仅在 playing 时累加
 |---|---|---|
 | 服务端二进制 | `cd server && go build -o syncwatch-server .` | 本地 / CI（linux amd64 + arm64） |
 | 图形版 exe | `gui\build.bat`（= `wails build -platform windows/amd64`） | **仅本地** |
-| 图形版 zip | `gui\打包.bat` → `dist\syncwatch-windows-gui-v1.0.2.zip`（公开）；私用包 `dist\一起看-windows-v1.0.2.zip`（带地址） | 本地构建；公开版手动附到 Release |
+| 图形版 zip | `gui\打包.bat` → `dist\syncwatch-windows-gui-v1.0.3.zip`（公开）；私用包 `dist\一起看-windows-v1.0.3.zip`（带地址） | 本地构建；公开版手动附到 Release |
 | 控制台版 zip | `windows\build.bat` + `windows\打包.bat` → `dist\一起看-windows-console-v1.0.1.zip` | 本地；CI 另自行组装 `syncwatch-windows-portable.zip` |
-| Android APK | `android\build-apk.bat` → `dist\一起看-android-v1.0.2.apk` | 本地 / CI |
+| Android APK | `android\build-apk.bat` → `dist\一起看-android-v1.0.3.apk` | 本地 / CI |
 | 线上部署 | `server\deploy.sh`（rsync + docker compose） | 仅本地 |
 
 **产物自检**（发版前核对版本号、签名与内置地址）：
 
 ```bash
-apksigner verify --verbose --print-certs dist\一起看-android-v1.0.2.apk   # 期望 v1=false / v2=true / v3=true，证书 CN=SyncWatch
-aapt2 dump badging dist\一起看-android-v1.0.2.apk | findstr version      # versionCode=13 versionName=1.0.2
-aapt2 dump xmltree --file AndroidManifest.xml dist\一起看-android-v1.0.2.apk | findstr /i "debuggable usesCleartextTraffic"  # 期望无输出
+apksigner verify --verbose --print-certs dist\一起看-android-v1.0.3.apk   # 期望 v1=false / v2=true / v3=true，证书 CN=SyncWatch
+aapt2 dump badging dist\一起看-android-v1.0.3.apk | findstr version      # versionCode=14 versionName=1.0.3
+aapt2 dump xmltree --file AndroidManifest.xml dist\一起看-android-v1.0.3.apk | findstr /i "debuggable usesCleartextTraffic ScreenCaptureService"  # 期望无输出
 ```
 
 **首次构建 Android 的代价**（第一次跑 `android\build-apk.bat` 前心里有数）：
@@ -713,7 +713,7 @@ v1.0.2 已修。根因是 WebView2（Chromium）在**没拿到麦克风权限之
 
 不是包里有恶意行为，而是「自签名 + 未知来源侧载」必然触发的提示：签名是 `CN=SyncWatch` 的自签名证书（v2 + v3 签名、`debuggable=false`），任何应用商店之外的包都会被国产安全软件二次确认。
 
-v1.0.2 已经清掉能清的诱因（删掉冗余的 `usesCleartextTraffic`、显式关闭 v1 签名只保留 v2+v3、`debuggable=false`、相关字段注释留档），逐条排查与用户侧自证/申诉办法见 [docs/12-Android安装误报排查与缓解.md](docs/12-Android安装误报排查与缓解.md)。**注意**：自签名 + 未知来源侧载无法 100% 消除国产安全软件的二次确认；安装前建议用 `apksigner verify --print-certs` 核对证书 SHA-256 指纹（v1.0.2：`e0442357…fb71`）再装。
+v1.0.2 已清掉一批诱因（删掉冗余的 `usesCleartextTraffic`、显式关闭 v1 签名只保留 v2+v3、`debuggable=false`）；v1.0.3 进一步把 LiveKit SDK 合并进来的**录屏前台服务组件** `ScreenCaptureService` 从合并清单移除（App 只做语音、全仓无录屏调用，此前只删了录屏权限、没删服务组件）。逐条排查与用户侧自证/申诉办法见 [docs/12-Android安装误报排查与缓解.md](docs/12-Android安装误报排查与缓解.md)。**注意**：`BulimiaTGen` 属腾讯对自签名/未知来源包的一类已知误报（云端证书信誉机制），源码侧已把高危特征清干净，但仍无法 100% 消除安全软件的提示或拦截；被报时请走误报申诉，安装前用 `apksigner verify --print-certs` 核对证书 SHA-256 指纹（`e0442357…fb71`）再装。
 </details>
 
 <details>
@@ -769,6 +769,11 @@ v1.0.2 已经清掉能清的诱因（删掉冗余的 `usesCleartextTraffic`、�
   - **压低音量重做**：改为「自适应环境底噪 + 双阈值」语音检测——开麦预热 0.6s，只有电平明显高于底噪并连续约 150ms 才压低；压低值约 30% 且最低保留 8%（绝不压成静音），安静 1s 恢复；压低态 1.5s 无采样自动恢复（修复 v1.0.1 一开麦就持续压低/像静音的问题）
   - **Android**：语音通话音量调节恢复并合并进控制条「滑杆」图标面板（平板/非全屏也可用，0–200%）；移除冗余 `usesCleartextTraffic`、release 仅 v2+v3 签名（减轻侧载误报，详见 `docs/12`）
   - 产物：`一起看-android-v1.0.2.apk`（私用）/ `syncwatch-android-v1.0.2-release.apk`（公开）/ `一起看-windows-v1.0.2.zip`（带地址）/ `syncwatch-windows-gui-v1.0.2.zip`（公开）；旧包移入 `dist/archive/`
+- `v1.0.3` 继续收敛 Android 安装误报（issue #8 补充审计）：
+  - **Android**：v1.0.2 的正式包合并清单里仍带着 LiveKit SDK 合并进来的录屏前台服务 `ScreenCaptureService`（`foregroundServiceType=mediaProjection`）——此前只删了摄像头/录屏的 `uses-permission`，没删服务组件本身。本版在 `AndroidManifest.xml` 对 `<service>` 节点显式 `tools:node="remove"`，合并清单不再含该组件；权限列表不变，全仓无录屏调用，不影响语音/播放
+  - **版本**：`versionCode` 14 / `versionName` 1.0.3；Windows 客户端同步标为 v1.0.3（无功能改动，仅版本号与重新打包）
+  - **说明**：`BulimiaTGen` 属腾讯对自签名/未知来源包的已知误报家族，源码侧高危特征已清尽（冗余明文属性、v1 签名、录屏服务组件），但不能保证 100% 消除提示；被报请走误报申诉（见 `docs/12`）
+  - 产物：`一起看-android-v1.0.3.apk`（私用）/ `syncwatch-android-v1.0.3-release.apk`（公开）/ `一起看-windows-v1.0.3.zip`（带地址）/ `syncwatch-windows-gui-v1.0.3.zip`（公开）；旧包移入 `dist/archive/`
 
 ### 计划中
 

@@ -28,6 +28,18 @@
         android:theme="@style/Theme.App"
         android:networkSecurityConfig="@xml/network_security_config">
 
+        <!-- v1.0.3（issue #8 报毒补充）：LiveKit SDK 会往合并清单里塞一个录屏前台服务。
+             本 App 只做语音（ConnectOptions audio/video 均 false，全仓无 MediaProjection /
+             录屏调用），之前只删了 CAMERA / FOREGROUND_SERVICE / FOREGROUND_SERVICE_MEDIA_PROJECTION
+             三条**权限**，但 ScreenCaptureService **服务组件**本身仍被合并进正式包
+             （foregroundServiceType=mediaProjection）。静态扫描器会把"视频/语音 App 携带
+             录屏服务"当成高危特征，是腾讯手机管家 BulimiaTGen 误报的诱因之一。
+             只删 uses-permission 删不掉组件，必须对 service 节点显式 tools:node="remove"。
+             全仓无任何录屏调用，移除不影响任何功能。 -->
+        <service
+            android:name="io.livekit.android.room.track.screencapture.ScreenCaptureService"
+            tools:node="remove" />
+
         <!-- v1.0：清单里**不再**锁 portrait。
              锁死 portrait 会和运行时的 requestedOrientation 抢同一个属性，
              在 resizeableActivity=true 的机型上表现为"平板始终竖屏"。
