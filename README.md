@@ -507,7 +507,7 @@ current = position + (now - anchor) * rate      // 仅在 playing 时累加
 | 服务端二进制 | `cd server && go build -o syncwatch-server .` | 本地 / CI（linux amd64 + arm64） |
 | 图形版 exe | `gui\build.bat`（= `wails build -platform windows/amd64`） | **仅本地** |
 | 图形版 zip | `gui\打包.bat` → `dist\syncwatch-windows-gui-v1.0.3.zip`（公开）；私用包 `dist\一起看-windows-v1.0.3.zip`（带地址） | 本地构建；公开版手动附到 Release |
-| 控制台版 zip | `windows\build.bat` + `windows\打包.bat` → `dist\一起看-windows-console-v1.0.1.zip` | 本地；CI 另自行组装 `syncwatch-windows-portable.zip` |
+| 控制台版 zip | `windows\build.bat` + `windows\打包.bat` → `dist\一起看-windows-console-v1.0.3.zip` | 本地；CI 另自行组装 `syncwatch-windows-portable.zip` |
 | Android APK | `android\build-apk.bat` → `dist\一起看-android-v1.0.3.apk` | 本地 / CI |
 | 线上部署 | `server\deploy.sh`（rsync + docker compose） | 仅本地 |
 
@@ -771,7 +771,7 @@ v1.0.2 已清掉一批诱因（删掉冗余的 `usesCleartextTraffic`、显式�
   - 产物：`一起看-android-v1.0.2.apk`（私用）/ `syncwatch-android-v1.0.2-release.apk`（公开）/ `一起看-windows-v1.0.2.zip`（带地址）/ `syncwatch-windows-gui-v1.0.2.zip`（公开）；旧包移入 `dist/archive/`
 - `v1.0.3` 继续收敛 Android 安装误报（issue #8 补充审计）：
   - **Android**：v1.0.2 的正式包合并清单里仍带着 LiveKit SDK 合并进来的录屏前台服务 `ScreenCaptureService`（`foregroundServiceType=mediaProjection`）——此前只删了摄像头/录屏的 `uses-permission`，没删服务组件本身。本版在 `AndroidManifest.xml` 对 `<service>` 节点显式 `tools:node="remove"`，合并清单不再含该组件；权限列表不变，全仓无录屏调用，不影响语音/播放
-  - **版本**：`versionCode` 14 / `versionName` 1.0.3；Windows 客户端同步标为 v1.0.3（无功能改动，仅版本号与重新打包）
+  - **版本**：`versionCode` 14 / `versionName` 1.0.3；Windows 图形版与控制台版同步标为 v1.0.3（无功能改动，仅版本号与重新打包）
   - **说明**：`BulimiaTGen` 属腾讯对自签名/未知来源包的已知误报家族，源码侧高危特征已清尽（冗余明文属性、v1 签名、录屏服务组件），但不能保证 100% 消除提示；被报请走误报申诉（见 `docs/12`）
   - 产物：`一起看-android-v1.0.3.apk`（私用）/ `syncwatch-android-v1.0.3-release.apk`（公开）/ `一起看-windows-v1.0.3.zip`（带地址）/ `syncwatch-windows-gui-v1.0.3.zip`（公开）；旧包移入 `dist/archive/`
 
