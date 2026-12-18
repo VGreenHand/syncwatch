@@ -36,7 +36,7 @@
 - `v1.0.3` 继续收敛 Android 安装误报（issue #8 补充审计）：
   - **Android**：v1.0.2 的正式包合并清单里仍带着 LiveKit SDK 合并进来的录屏前台服务 `ScreenCaptureService`（`foregroundServiceType=mediaProjection`）——此前只删了摄像头/录屏的 `uses-permission`，没删服务组件本身。本版在 `AndroidManifest.xml` 对 `<service>` 节点显式 `tools:node="remove"`，合并清单不再含该组件；权限列表不变，全仓无录屏调用，不影响语音/播放
   - **版本**：`versionCode` 14 / `versionName` 1.0.3；Windows 图形版与控制台版同步标为 v1.0.3（无功能改动，仅版本号与重新打包）
-  - **说明**：`BulimiaTGen` 属腾讯对自签名/未知来源包的已知误报家族，源码侧高危特征已清尽（冗余明文属性、v1 签名、录屏服务组件），但实测 v1.0.3 **依然报毒**——纯代码手段已无法消除，只能靠误报申诉/上架商店，见 [docs/12](docs/12-Android安装误报排查与缓解.md)
+  - **说明**：`BulimiaTGen` 属腾讯对自签名/未知来源包的已知误报家族，源码侧高危特征已清尽（冗余明文属性、v1 签名、录屏服务组件），但实测 v1.0.3 **依然报毒**——已知为**华为、OPPO 系统**误报（其安全检测由腾讯、360 提供支持，厂商自身也在纵容）；纯代码手段已无法消除，误报申诉/上报没有实际意义，见 [docs/12](docs/12-Android安装误报排查与缓解.md)
   - 产物：`一起看-android-v1.0.3.apk`（私用）/ `syncwatch-android-v1.0.3-release.apk`（公开）/ `一起看-windows-v1.0.3.zip`（带地址）/ `syncwatch-windows-gui-v1.0.3.zip`（公开）；旧包移入 `dist/archive/`
 
 ### 计划中
