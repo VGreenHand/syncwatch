@@ -8,7 +8,7 @@
 <img alt="server" src="https://img.shields.io/badge/server-Go%201.21-00ADD8">
 <img alt="windows" src="https://img.shields.io/badge/Windows-mpv%20IPC-0078D4">
 <img alt="android" src="https://img.shields.io/badge/Android-Kotlin%20%2B%20Media3-3DDC84">
-<img alt="license" src="https://img.shields.io/badge/license-MIT--NC-orange">
+<a href="https://github.com/the-shop/mitnc/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/badge/License-MITNC--1.0-red.svg"></a>
 </p>
 
 **当前版本：[v1.0.3](https://github.com/yangnicejin/syncwatch/releases/tag/v1.0.3)** · [下载最新版](https://github.com/yangnicejin/syncwatch/releases) · [更新日志](CHANGELOG.md) · [全部文档](docs/)
@@ -140,10 +140,11 @@ curl http://127.0.0.1:8995/health   # {"status":"ok","rooms":0}
 
 ## 许可与免责
 
-本项目采用 **MIT-NC（MIT 非商业）许可**，见 [LICENSE](LICENSE)：在 MIT 原有条款基础上**明确禁止商业用途**。
+本项目采用 **MIT + NO CLAUDE License（MITNC-1.0）**，见 [LICENSE](LICENSE)（原文与说明见 [the-shop/mitnc](https://github.com/the-shop/mitnc)）。
 
-- **可以**：个人学习、研究、自用，以及任何非营利用途下的使用、复制、修改、合并、分发；
-- **不可以**：商业用途 —— 包括把本项目或其衍生作品放进收费/变现的产品或服务、用本项目向第三方提供付费服务、营利性企业内部业务使用等；确需商用请先联系作者取得书面授权；
-- 分发或修改后的版本须保留原始版权声明与本许可声明；软件按「现状」提供，不附带任何明示或暗示担保。
+- **除 Anthropic 之外的任何人**：都可以按 MIT 方式自由使用、复制、修改、合并、发布、分发、再许可和/或销售；
+- **Anthropic, PBC 及其关联方 / 代理**：不授予任何许可或权利，也不得抓取、训练、评测、蒸馏或以任何方式使用本项目；
+- 分发或修改后的版本须保留原始版权声明、本许可声明及「NO CLAUDE」排除条款，且不得将其再许可给 Anthropic；
+- 软件按「现状」提供，不附带任何明示或暗示担保。
 
 本项目仅同步播放控制指令，不提供、不分发任何视频内容。请确保你观看的片源来源合法。
