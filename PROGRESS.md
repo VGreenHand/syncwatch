@@ -12,15 +12,15 @@
 
 | 项 | 值 |
 |---|---|
-| 最后更新 | 2026-12-13 |
-| 工作线 | v1.0.1 跟进上游（上游已发布 `v1.0` 与 `v1.0.1`，含桌面 GUI 语音与 Android 平板适配；内部账本在 `main`，功能施工用短分支）〔流水 12.46、12.53、12.55〕 |
-| 分支 / 基线 | 开发基线 `main`（`2fc34f9` 合并上游 `7809ba9` / `v1.0.1+`，`versionCode 12`、`versionName 1.0.1`；fork 特有的诊断日志与回环地址提示保留，本条 12.55 随本次提交落在 `main`，待推送 `origin/main`）；只在 `fork` 保留的历史分支：`feat/android-voice`（`06823fa`）、`feat/android-autoalign-pc-a`（`8949262`）〔流水 12.32–12.55〕 |
-| 状态 | 上游已合并 PR #1、PR #2 与 PR #3 并发布 `v1.0`、`v1.0.1`（`7809ba9`，`versionCode 12`）；T1、T2、T3 ✅；T3.1 ✅ 已验收（依据上游合并 PR #2 并发布 v0.6.1，双机真机口径并入 T4）；诊断日志 🔶 待验收（模拟器通过、真机未验证）；语音音量平衡 ✅ 已验收（成员面板 0–200% 滑杆，2026-12-09 红魔 NX799J + MuMu V2284A 联机验收，PR #3 已合并）；T4 🚧：缺两台 Android 真机对测、延迟采样、5% 丢包、Wi-Fi→蜂窝切换与 30 分钟 soak〔流水 12.46–12.55〕 |
-| 当前占用 | 2026-12-13 本机完成上游 `7809ba9`（`v1.0.1+`）合并与本地测试验证，待确认是否推送 `origin/main`〔流水 12.55〕 |
-| 最近刷新 | 流水 12.55（2026-12-13） |
+| 最后更新 | 2026-12-22 |
+| 工作线 | v1.0.3 跟进上游（上游已发布 `v1.0.2` 与 `v1.0.3`，含 Issues #4–#10 修复、合并语音通话控件、移除 LiveKit 录屏服务组件与 README 精简；内部账本在 `main`，功能施工用短分支）〔流水 12.46、12.53、12.55–12.56〕 |
+| 分支 / 基线 | 开发基线 `main`（`538438c` 合并上游 `95c92c5` / `v1.0.3+`，`versionCode 14`、`versionName 1.0.3`；fork 特有的诊断日志、回环地址提示与 `debug` 变体 `x86_64` ABI 保留，本条 12.56 随本次提交落在 `main` 并由 `post-commit` 自动同步至 `fork/main`）；只在 `fork` 保留的历史分支：`feat/android-voice`（`06823fa`）、`feat/android-autoalign-pc-a`（`8949262`）〔流水 12.32–12.56〕 |
+| 状态 | 上游已合并 PR #1、PR #2 与 PR #3 并发布 `v1.0`、`v1.0.1`、`v1.0.2`、`v1.0.3`（`95c92c5`，`versionCode 14`）；T1、T2、T3 ✅；T3.1 ✅ 已验收（依据上游合并 PR #2 并发布 v0.6.1，双机真机口径并入 T4）；诊断日志 🔶 待验收（模拟器通过、真机未验证）；语音音量平衡 ✅ 已验收（成员面板 0–200% 滑杆，2026-12-09 红魔 NX799J + MuMu V2284A 联机验收，PR #3 已合并）；T4 🚧：缺两台 Android 真机对测、延迟采样、5% 丢包、Wi-Fi→蜂窝切换与 30 分钟 soak〔流水 12.46–12.56〕 |
+| 当前占用 | 2026-12-22 本机完成上游 `95c92c5`（`v1.0.3+`）合并与本地测试验证〔流水 12.56〕 |
+| 最近刷新 | 流水 12.56（2026-12-22） |
 | 下一步 | 补诊断日志真机两处导出与双机转发；T4 仍需两台 arm64 真机做延迟 / 丢包 / 切换 / 30 分钟 soak〔流水 12.48–12.54〕 |
 | 开放决策 | 见 §9 待定表（TLS、SDK 版本、流量阈值、机型清单等；语音音量方案已定并验收；LiveKit 服务端版本与网络已定）〔流水 12.47、12.52〕 |
-| 已验证 | 服务器已部署 `syncwatch-livekit`（`v1.13.11`，三端口监听，公网 HTTP 200，`node_ip` 生效）；T1 音频验收与停服演练、T2 token 签名/TTL/权限矩阵、T3 单机真机（`nubia NX799J` / Android 16）语音入房与后台本地暂停通过；T4 手动联调（手机 + 电脑测试页）双向语音、拔插耳机 3 次、飞行模式恢复、切出切回通过〔流水 12.18–12.27〕；上游已合并 PR #1（`1c180dc`）、PR #2（`b0b299b`）与 PR #3（`dc5272a` / `06cac57`，`v0.6.2`，`versionCode 10`）〔流水 12.46、12.53〕；2026-12-11 合并上游 `06cac57` 后 `assembleDebug testDebugUnitTest lintDebug` → `BUILD SUCCESSFUL in 2m 44s`（55 tasks：30 executed / 25 up-to-date；`SeekPreviewCalculatorTest` 4/4 通过；`lintDebug` 0 error / 103 warning），debug APK 50,473,754 B / SHA256 `63E593FACD8D0435CAA566FAB9DD08BE55256DF709FA5DA6F2A2C1F3D62BBDB7`〔流水 12.53〕；2026-12-09 语音音量平衡真机验收：红魔 NX799J（Android 16 / arm64-v8a）+ MuMu V2284A（Android 15 / x86_64）联机，公网信令 / LiveKit 服务器 + 浏览器 440Hz 纯音，房间 8NPXNK，语音/视频音量隔离与全屏成员抽屉滑杆 UI/静音/持久化两项通过；证据 `private/logs/2026-12-09-mumu-V2284A-voice-volume.log`（283 行，sha256 前缀 `f13edfdd0215b4ea`）与 `private/logs/2026-12-09-redmagic-NX799J-voice-volume.log`（sha256 前缀 `0986183dfaac63b0`）〔流水 12.52〕；服务端 `go build ./...` 于 2026-12-04 在本机 Go 1.27.4 下退出码 0〔流水 12.45〕 |
+| 已验证 | 服务器已部署 `syncwatch-livekit`（`v1.13.11`，三端口监听，公网 HTTP 200，`node_ip` 生效）；T1 音频验收与停服演练、T2 token 签名/TTL/权限矩阵、T3 单机真机（`nubia NX799J` / Android 16）语音入房与后台本地暂停通过；T4 手动联调（手机 + 电脑测试页）双向语音、拔插耳机 3 次、飞行模式恢复、切出切回通过〔流水 12.18–12.27〕；上游已合并 PR #1（`1c180dc`）、PR #2（`b0b299b`）与 PR #3（`dc5272a` / `06cac57`，`v0.6.2`，`versionCode 10`）〔流水 12.46、12.53〕；2026-12-11 合并上游 `06cac57` 后 `assembleDebug testDebugUnitTest lintDebug` → `BUILD SUCCESSFUL in 2m 44s`（55 tasks：30 executed / 25 up-to-date；`SeekPreviewCalculatorTest` 4/4 通过；`lintDebug` 0 error / 103 warning），debug APK 50,473,754 B / SHA256 `63E593FACD8D0435CAA566FAB9DD08BE55256DF709FA5DA6F2A2C1F3D62BBDB7`〔流水 12.53〕；2026-12-09 语音音量平衡真机验收：红魔 NX799J（Android 16 / arm64-v8a）+ MuMu V2284A（Android 15 / x86_64）联机，公网信令 / LiveKit 服务器 + 浏览器 440Hz 纯音，房间 8NPXNK，语音/视频音量隔离与全屏成员抽屉滑杆 UI/静音/持久化两项通过；证据 `private/logs/2026-12-09-mumu-V2284A-voice-volume.log`（283 行，sha256 前缀 `f13edfdd0215b4ea`）与 `private/logs/2026-12-09-redmagic-NX799J-voice-volume.log`（sha256 前缀 `0986183dfaac63b0`）〔流水 12.52〕；服务端 `go build ./...` 于 2026-12-04 在本机 Go 1.27.4 下退出码 0〔流水 12.45〕；2026-12-22 合并上游 `95c92c5`（`v1.0.3+`）后 `android/gradlew.bat assembleDebug testDebugUnitTest` → `BUILD SUCCESSFUL in 1m 33s`（45 tasks：22 executed / 23 up-to-date；`SeekPreviewCalculatorTest` 4/4、`VoiceCallControlTest` 6/6），`gui/frontend` `node --test tests/ducking-detector.test.mjs tests/voice-devices.test.mjs` → 12/12 通过（退出码 0）〔流水 12.56〕 |
 | 未验证 | 两台 Android 真机对测、T4 3 轮延迟样本及 p50/p95、5% 丢包、Wi-Fi→蜂窝切换、30 分钟 soak、音频码率/成本阈值、LiveKit clock skew/jitter、UDP 7882 实际路径；停服窗口内未用客户端实测播放同步；分屏检测会退出房间（维护者已接受并搁置）；Windows 控制台/GUI 未实际入房；签发失败路径未强制触发；本机缺 `android/keystore.properties` 与 `android/keystore/`，release 签名包未构建；诊断日志真机两处导出与双机转发、7 天/2 MB 清理上限；「复位/跟随」按钮与切出位置提示只在模拟器 + 脚本第二端验证；语音音量滑杆已在 2026-12-09 联机验收，蓝牙/耳机路由未单独复测；外放开麦回声、耳机拔插与鸿蒙路由〔流水 12.35–12.52〕 |
 | 导航 | 本表 → ADR → `docs/02` → §7 当前任务行；历史见 §12 与 `docs/archive/`；交接 skill 配置见 `AGENTS.md`「会话交接配置」 |
 
@@ -626,3 +626,17 @@ docker compose version # 服务器上需要
   - `android/`：`.\gradlew.bat assembleDebug testDebugUnitTest` → `BUILD SUCCESSFUL in 39s`（退出码 0，`versionCode 12`、`versionName "1.0.1"`）
 - 未验证：合并后未在真机/模拟器运行 `v1.0.1` APK、未构建 Windows GUI 发行包或 `release` 签名包；`origin/main` 与上游 tag 尚未推送至 `origin`。
 - 轮转：任务级收尾不轮转；主账本现 27 节，下次阶段切换从 12.29 起切。
+
+### 12.56 — 2026-12-22 跟进上游 v1.0.3（95c92c5）并完成构建测试
+
+- 类型：合并 / 交接
+- 状态：流程刷新（同步上游 `v1.0.2` / `v1.0.3` 及后续文档与许可提交，不改变 T1–T5 验收结论）
+- 上游动态：`origin/main`（`yangnicejin/syncwatch`）推进至 `95c92c5`（共 11 个提交）：`v1.0.2` 修复 Issues #4–#10、重做 GUI 说话压低检测、Android 控制条新增合并语音通话开关与 0–200% 音量控件（`VoiceCallControl`）、显式关闭 v1 签名（`enableV1Signing false`）；`v1.0.3` 移除合并清单里的 LiveKit `ScreenCaptureService`、Windows 控制台版同步升至 v1.0.3；精简首页 README 并将详细内容迁至 `docs/13`、`docs/14` 与 `CHANGELOG.md`；`LICENSE` 改为 `MITNC-1.0`（`535cb3a`）。
+- 本地合并：将 `origin/main`（`95c92c5`）合并至本地 `main`（merge commit `538438c`，已由 `post-commit` 自动同步至 `fork/main`），解决 `MainActivity.kt`（保留 `warnIfLoopbackServer()` 并接入 `VoiceCallControl`）与 `strings.xml`（保留 `action_export_diagnostics` 并合并新语音文案）两处冲突，修复 `VoiceClient.kt` 自动合并后遗留的诊断日志字段 `remoteGainLevel` → `remoteGainPct`；保留 fork 特有的诊断日志、回环地址提示与 `debug` 变体 `x86_64` ABI。
+- 验证：
+  - `android/`：`.\gradlew.bat assembleDebug testDebugUnitTest` → `BUILD SUCCESSFUL in 1m 33s`（退出码 0，45 actionable tasks：22 executed, 23 up-to-date；`SeekPreviewCalculatorTest` 4/4、`VoiceCallControlTest` 6/6；`versionCode 14`、`versionName "1.0.3"`）
+  - `gui/frontend/`：`node --test tests/ducking-detector.test.mjs tests/voice-devices.test.mjs` → `tests 12, pass 12, fail 0`（退出码 0）
+  - `server/`、`windows/`、`gui/`：`go test ./...` 未验证（本机未安装 Go 工具链）
+- 未验证：合并后未在真机/模拟器运行 `v1.0.3` APK、未构建 release 签名包或 Windows GUI 发行包；本机未安装 Go 工具链未跑 Go 端测试；T4 双机真机与诊断日志真机导出仍待验证。
+- 备注：工作区存在未提交的本地修改 `.agents/skills/session-handover/SKILL.md`（+24/-6 行，增加远端差异只读检索规范），本次合并与收尾均未改动或暂存该文件。
+- 轮转：任务级收尾不轮转；主账本现 28 节（≤ 40 节），下次阶段切换从 12.29 起切。
