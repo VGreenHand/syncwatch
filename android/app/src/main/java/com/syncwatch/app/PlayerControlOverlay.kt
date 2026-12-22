@@ -42,6 +42,10 @@ class PlayerControlOverlay @JvmOverloads constructor(
         fun onSpeed()
         fun onToggleVoiceMic()
         fun onToggleVoiceMute()
+        /** issue #6：语音通话开关（与通话音量滑杆同一个控件） */
+        fun onToggleVoiceEnabled(on: Boolean)
+        /** issue #6 / #7：语音通话音量 0–200% */
+        fun onVoiceVolumeChange(pct: Int)
         fun onResumeReset()
         fun onResumeFollow()
     }
@@ -62,6 +66,12 @@ class PlayerControlOverlay @JvmOverloads constructor(
     private val btnFullscreen: ImageButton
     private val btnVoice: ImageButton
     private val btnVoiceMute: ImageButton
+    private val btnVoiceVolume: ImageButton
+    private val voicePanel: View
+    private val voicePanelState: TextView
+    private val voiceSwitch: android.widget.Switch
+    private val voiceVolumeLabel: TextView
+    private val voiceVolumeSeek: SeekBar
     private val btnSpeed: TextView
     private val seekBar: SeekBar
     private val currentTime: TextView
@@ -88,6 +98,10 @@ class PlayerControlOverlay @JvmOverloads constructor(
     private var isFullscreen = false
     private var isLocked = false
     private var isPanelOpen = false
+    /** 语音小面板是否展开（issue #6 / #7）：展开时不让控制条自动隐藏，否则拖滑杆时整块消失 */
+    private var voicePanelOpen = false
+    /** 防止"由代码回填开关状态"再次触发 listener 造成回环 */
+    private var suppressVoiceSwitchCallback = false
     private var resumeChoiceVisible = false
     private var speed = 1.0f
     /** v1.0：平板态。成员按钮只在"手机 + 全屏"出现（平板成员常列在右栏，P0-A4）。 */
@@ -110,6 +124,12 @@ class PlayerControlOverlay @JvmOverloads constructor(
         btnFullscreen = findViewById(R.id.btnFullscreen)
         btnVoice = findViewById(R.id.btnVoice)
         btnVoiceMute = findViewById(R.id.btnVoiceMute)
+        btnVoiceVolume = findViewById(R.id.btnVoiceVolume)
+        voicePanel = findViewById(R.id.voicePanel)
+        voicePanelState = findViewById(R.id.voicePanelState)
+        voiceSwitch = findViewById(R.id.voiceSwitch)
+        voiceVolumeLabel = findViewById(R.id.voiceVolumeLabel)
+        voiceVolumeSeek = findViewById(R.id.voiceVolumeSeek)
         btnSpeed = findViewById(R.id.btnSpeed)
         seekBar = findViewById(R.id.playerSeekBar)
         currentTime = findViewById(R.id.currentTime)
@@ -164,6 +184,27 @@ class PlayerControlOverlay @JvmOverloads constructor(
             revealControls()
             listener?.onToggleVoiceMute()
         }
+        btnVoiceVolume.setOnClickListener {
+            revealControls()
+            setVoicePanelVisible(!voicePanelOpen)
+        }
+        voiceSwitch.setOnCheckedChangeListener { _, checked ->
+            if (suppressVoiceSwitchCallback) return@setOnCheckedChangeListener
+            revealControls()
+            listener?.onToggleVoiceEnabled(checked)
+        }
+        voiceVolumeSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                voiceVolumeLabel.text =
+                    context.getString(R.string.voice_volume_label) + " $progress%"
+                listener?.onVoiceVolumeChange(progress)
+            }
+
+            override fun onStartTrackingTouch(bar: SeekBar?) = cancelAutoHide()
+
+            override fun onStopTrackingTouch(bar: SeekBar?) = scheduleAutoHide()
+        })
         btnResumeReset.setOnClickListener { listener?.onResumeReset() }
         btnResumeFollow.setOnClickListener { listener?.onResumeFollow() }
         roomBadge.setOnClickListener {
@@ -209,9 +250,44 @@ class PlayerControlOverlay @JvmOverloads constructor(
     }
 
     fun setVoiceVisible(visible: Boolean) {
-        btnVoice.visibility = if (visible) View.VISIBLE else View.GONE
-        btnVoiceMute.visibility = if (visible) View.VISIBLE else View.GONE
+        val v = if (visible) View.VISIBLE else View.GONE
+        btnVoice.visibility = v
+        btnVoiceMute.visibility = v
+        btnVoiceVolume.visibility = v
+        if (!visible) setVoicePanelVisible(false)
     }
+
+    /**
+     * 语音通话状态（issue #6 / #7）：开关与音量滑杆是同一个控件，由 MainActivity 单向驱动。
+     * 这里只回填显示，不回调 listener（suppressVoiceSwitchCallback 防回环）。
+     */
+    fun setVoiceState(enabled: Boolean, gainPct: Int) {
+        val pct = gainPct.coerceIn(0, VoiceClient.MAX_GAIN_PCT)
+        if (voiceSwitch.isChecked != enabled) {
+            suppressVoiceSwitchCallback = true
+            voiceSwitch.isChecked = enabled
+            suppressVoiceSwitchCallback = false
+        }
+        voicePanelState.text = context.getString(
+            if (enabled) R.string.voice_call_on else R.string.voice_call_off
+        )
+        voiceVolumeLabel.text = context.getString(R.string.voice_volume_label) + " $pct%"
+        if (voiceVolumeSeek.progress != pct) voiceVolumeSeek.progress = pct
+        voiceVolumeSeek.isEnabled = enabled
+    }
+
+    /** 展开/收起语音小面板（内含语音开关 + 通话音量滑杆）。 */
+    fun setVoicePanelVisible(visible: Boolean) {
+        voicePanelOpen = visible
+        voicePanel.visibility = if (visible) View.VISIBLE else View.GONE
+        if (visible) {
+            cancelAutoHide()
+        } else if (isPlaying && !isBuffering && !isScrubbing && !isPanelOpen && !isLocked) {
+            scheduleAutoHide()
+        }
+    }
+
+    fun isVoicePanelOpen(): Boolean = voicePanelOpen
 
     fun setMicOn(on: Boolean) {
         btnVoice.setImageResource(if (on) R.drawable.ic_mic else R.drawable.ic_mic_off)
@@ -318,6 +394,7 @@ class PlayerControlOverlay @JvmOverloads constructor(
 
     fun setLocked(locked: Boolean) {
         isLocked = locked
+        if (locked) setVoicePanelVisible(false)
         if (locked) {
             cancelAutoHide()
             hideControlsImmediately()
@@ -372,7 +449,7 @@ class PlayerControlOverlay @JvmOverloads constructor(
     }
 
     fun hideControls() {
-        if (isLocked || isScrubbing || isPanelOpen || resumeChoiceVisible) return
+        if (isLocked || isScrubbing || isPanelOpen || resumeChoiceVisible || voicePanelOpen) return
         if (!isPlaying || isBuffering) return
         if (!controlsVisible()) return
         hideHandler.removeCallbacks(hideControlsRunnable)
@@ -390,7 +467,9 @@ class PlayerControlOverlay @JvmOverloads constructor(
 
     private fun scheduleAutoHide() {
         hideHandler.removeCallbacks(hideControlsRunnable)
-        if (isPlaying && !isBuffering && !isScrubbing && !isPanelOpen && !isLocked && !resumeChoiceVisible) {
+        if (isPlaying && !isBuffering && !isScrubbing && !isPanelOpen && !isLocked &&
+            !resumeChoiceVisible && !voicePanelOpen
+        ) {
             hideHandler.postDelayed(hideControlsRunnable, AUTO_HIDE_MS)
         }
     }

@@ -926,3 +926,27 @@ input, button, textarea { font-family: inherit; }
   justify-content: space-between;
   align-items: center;
 }
+
+/* ---------- v1.0.1 issue #4：播放期鼠标 / 控制条自动隐藏 ---------- */
+/* 指针只在 .hide-cursor 上藏；用 !important 压过子元素上的 cursor: pointer，
+   否则按钮/视频区自己声明的指针样式会让它又冒出来。 */
+.hide-cursor,
+.hide-cursor * { cursor: none !important; }
+
+/* ---------- v1.0.1 issue #6：语音开关 + 通话音量合并控件 ---------- */
+/* 开关与滑杆放进同一块：关掉就听不到对方，滑杆只改本机播放音量 */
+.voice-call { display: flex; flex-direction: column; gap: 8px; }
+.voice-call-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.voice-call-title { color: var(--text-primary); }
+.voice-call-state { margin-left: auto; font-size: 11px; color: var(--text-dim); }
+/* 语音关闭时滑杆置灰不可拖（要调音量先把开关打开，避免"开着但没声音"的中间态） */
+.voice-gain-slider:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* ---------- v1.0.1 issue #9：顶栏置顶按钮的"已开启"态 ---------- */
+.top-actions .icon-btn.on { color: var(--accent); }

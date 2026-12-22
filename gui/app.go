@@ -21,7 +21,7 @@ import (
 )
 
 // AppVersion 显示在设置面板底部；发版时与 打包.bat 的文件名一起改。
-const AppVersion = "v1.0.1"
+const AppVersion = "v1.0.3"
 
 // App 是暴露给前端的方法集合。
 // 前端不拼协议消息、不直接操作 mpv，所有动作都从这里进。
@@ -53,12 +53,20 @@ type App struct {
 	// 只是转交给前端的凭据，不做任何本地校验/落盘。
 	voiceURL   string
 	voiceToken string
+
+	// quitting 表示"用户确实要退出进程"（托盘菜单「退出程序」）。
+	// 只有它为 true 时 beforeClose 才放行，否则关窗一律隐藏到托盘继续运行（issue #10）。
+	quitting bool
 }
 
 // 配置缺省值。单独列成常量，normalizeConfig 与测试都用它，避免散落数字。
 const (
 	DefaultVoiceGainPct = 100 // 对方语音音量 100%
 	MaxVoiceGainPct     = 200 // 上限 200%（需求上限）
+
+	// DefaultCloseToTray 关窗即隐藏到系统托盘、进程继续运行（issue #10 的期望行为）。
+	// 想"关窗就退出"的用户在设置里关掉这个开关即可（值会落盘）。
+	DefaultCloseToTray = true
 )
 
 // Config 持久化在 %APPDATA%\SyncWatch\config.json，不含任何密码。
@@ -79,6 +87,12 @@ type Config struct {
 	Ducking         *bool   `json:"ducking,omitempty"`         // 缺省 true（PRD §5.4 默认开）
 	MicDeviceId     *string `json:"micDeviceId,omitempty"`     // "" = 系统默认
 	SpeakerDeviceId *string `json:"speakerDeviceId,omitempty"` // "" = 系统默认
+
+	// —— v1.0.1 新增（issue #9 / #10）——
+	// AlwaysOnTop 缺省 false；CloseToTray 缺省 true（关窗=最小化到托盘继续运行）。
+	// 同样用指针：false 是合法值，必须能和"这次没传这个字段"区分开。
+	AlwaysOnTop *bool `json:"alwaysOnTop,omitempty"`
+	CloseToTray *bool `json:"closeToTray,omitempty"`
 }
 
 // normalizeConfig 补齐缺省值并做范围收敛。读配置之后、存配置之前都必须调用一次。
@@ -118,6 +132,14 @@ func normalizeConfig(c *Config) {
 		s := ""
 		c.SpeakerDeviceId = &s
 	}
+	if c.AlwaysOnTop == nil {
+		b := false
+		c.AlwaysOnTop = &b
+	}
+	if c.CloseToTray == nil {
+		b := DefaultCloseToTray
+		c.CloseToTray = &b
+	}
 }
 
 // voiceGainPct 取当前音量百分比（nil 时用缺省值）。
@@ -134,6 +156,22 @@ func (c Config) ducking() bool {
 		return true
 	}
 	return *c.Ducking
+}
+
+// alwaysOnTop 取窗口置顶开关（nil 时按默认关）。
+func (c Config) alwaysOnTop() bool {
+	if c.AlwaysOnTop == nil {
+		return false
+	}
+	return *c.AlwaysOnTop
+}
+
+// closeToTray 取"关窗最小化到托盘"开关（nil 时按默认开，见 DefaultCloseToTray）。
+func (c Config) closeToTray() bool {
+	if c.CloseToTray == nil {
+		return DefaultCloseToTray
+	}
+	return *c.CloseToTray
 }
 
 func NewApp() *App { return &App{connState: "idle", volume: 100} }
@@ -256,14 +294,142 @@ func (a *App) domReady(ctx context.Context) {
 	a.mu.Lock()
 	a.mainHWND = findAppWindow()
 	found := a.mainHWND != 0
+	ontop := a.cfg.alwaysOnTop()
 	a.mu.Unlock()
 
-	logf("domReady: mainHWND=%d mpv=%q", a.mainHWND, findMpv())
+	// issue #9：置顶状态跨重启保留 —— 窗口一就绪就把上次的选择套上去。
+	if ontop {
+		wailsruntime.WindowSetAlwaysOnTop(ctx, true)
+	}
+
+	// issue #10：系统托盘（「显示主窗口 / 退出程序」）。见 tray_windows.go。
+	// 托盘只是"后台常驻"的入口，起不来也不能影响播放，所以失败只记日志。
+	startTray(a.ShowMainWindow, a.RequestQuit)
+
+	logf("domReady: mainHWND=%d mpv=%q alwaysOnTop=%v", a.mainHWND, findMpv(), ontop)
 	wailsruntime.EventsEmit(ctx, "host:ready", map[string]interface{}{
 		"hwnd": found,
 		"mpv":  findMpv() != "",
 	})
 
+}
+
+// beforeClose 在用户点关闭按钮 / 系统要求关闭时被调用（Wails OnBeforeClose）。
+//
+// issue #10：默认**不退出** —— 把窗口藏到系统托盘，进程继续在后台跑
+// （房间连接、语音通话、播放同步都不中断），从托盘「显示主窗口」随时恢复。
+// 只有两种情况放行退出：
+//   - 用户在托盘菜单点了「退出程序」（RequestQuit 把 quitting 置为 true）；
+//   - 用户在设置里关掉了「关闭窗口后最小化到托盘」（closeToTray=false）。
+//
+// 托盘图标没起来时也不隐藏窗口：否则窗口藏了又没有恢复入口，用户只能去任务管理器杀进程。
+func (a *App) beforeClose(ctx context.Context) (prevent bool) {
+	if !a.shouldHideOnClose() {
+		logf("退出: 关闭主窗口（closeToTray=%v quitting=%v）", a.cfgCloseToTray(), a.isQuitting())
+		return false
+	}
+	if !trayAvailable() {
+		logf("托盘不可用：本次关闭直接退出进程（避免窗口藏起来后没有恢复入口）")
+		return false
+	}
+	logf("关闭主窗口 → 隐藏到托盘，进程继续后台运行")
+	if ctx != nil {
+		wailsruntime.WindowHide(ctx)
+	}
+	trayBalloon("一起看仍在后台运行", "右键托盘图标可「显示主窗口」或「退出程序」")
+	return true
+}
+
+// shouldHideOnClose 是 beforeClose 的纯判定部分（不碰 Win32 / 不碰 runtime），
+// 便于单测：配置开了「关窗最小化到托盘」且用户没点「退出程序」时才隐藏。
+func (a *App) shouldHideOnClose() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cfg.closeToTray() && !a.quitting
+}
+
+// shutdown 在进程真正退出前被调用（Wails OnShutdown）：把 mpv、同步连接、托盘一次性清干净。
+// 少了这一步，隐藏到托盘后直接退出的路径会残留一个没人管的 mpv.exe。
+func (a *App) shutdown(ctx context.Context) {
+	logf("退出: 释放播放器与托盘")
+	a.stopSync()
+	a.StopVideo()
+	stopTray()
+
+	a.mu.Lock()
+	host := a.hostHWND
+	a.hostHWND = 0
+	a.mu.Unlock()
+	if host != 0 {
+		destroyMpvHost(host)
+	}
+}
+
+// cfgCloseToTray / isQuitting 只给日志用，避免在日志里长时间持锁。
+func (a *App) cfgCloseToTray() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cfg.closeToTray()
+}
+
+func (a *App) isQuitting() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.quitting
+}
+
+// SetAlwaysOnTop 窗口置顶开关（issue #9）。
+// 立即作用于窗口并落盘，重启后由 domReady 还原；返回值是应用后的状态，供前端对齐。
+func (a *App) SetAlwaysOnTop(on bool) bool {
+	a.mu.Lock()
+	v := on
+	a.cfg.AlwaysOnTop = &v
+	saved := a.cfg
+	a.mu.Unlock()
+	normalizeConfig(&saved)
+
+	if a.ctx != nil {
+		wailsruntime.WindowSetAlwaysOnTop(a.ctx, on)
+	}
+	logf("窗口置顶: %v", on)
+	if a.debugMode() {
+		return on // 联调模式只改内存，不落盘
+	}
+	if err := saveConfigFile(saved); err != nil {
+		logf("保存置顶状态失败: %v", err)
+	}
+	return on
+}
+
+// ShowMainWindow 从托盘恢复主窗口（托盘左键双击 / 菜单「显示主窗口」走这里）。
+// Wails 的 WindowShow 内部会 ShowWindow + SetForegroundWindow + SetFocus，
+// 所以隐藏的窗口能回到前台，不需要我们再调一遍 Win32（也就不会碰掉置顶状态）。
+func (a *App) ShowMainWindow() {
+	if a.ctx == nil {
+		return
+	}
+	wailsruntime.WindowShow(a.ctx)
+	logf("从托盘恢复主窗口")
+}
+
+// RequestQuit 彻底退出程序（托盘菜单「退出程序」走这里，前端也复用它）。
+// 必须先置 quitting：Wails 的 runtime.Quit 同样会过一遍 OnBeforeClose，
+// 不置位的话会被自己拦下来，表现成"点了退出没反应"。
+func (a *App) RequestQuit() {
+	a.mu.Lock()
+	a.quitting = true
+	a.mu.Unlock()
+	logf("退出: 用户请求退出程序")
+	if a.ctx != nil {
+		wailsruntime.Quit(a.ctx)
+	}
+}
+
+// HideToTray 主动隐藏到托盘（前端需要时也能用，与点关闭按钮等价）。
+func (a *App) HideToTray() {
+	if a.ctx != nil {
+		wailsruntime.WindowHide(a.ctx)
+	}
 }
 
 // LogMsg 让前端把关键节点写进同一份日志，便于定位"界面没反应"这类问题。
@@ -414,13 +580,21 @@ func (a *App) SaveConfig(c Config) error {
 		s := *c.SpeakerDeviceId
 		a.cfg.SpeakerDeviceId = &s
 	}
+	if c.AlwaysOnTop != nil {
+		b := *c.AlwaysOnTop
+		a.cfg.AlwaysOnTop = &b
+	}
+	if c.CloseToTray != nil {
+		b := *c.CloseToTray
+		a.cfg.CloseToTray = &b
+	}
 	normalizeConfig(&a.cfg)
 	saved := a.cfg
 	a.mu.Unlock()
 
-	logf("保存配置: server=%q name=%q voiceGainPct=%d ducking=%v micDevice=%q speakerDevice=%q",
+	logf("保存配置: server=%q name=%q voiceGainPct=%d ducking=%v micDevice=%q speakerDevice=%q alwaysOnTop=%v closeToTray=%v",
 		saved.Server, saved.Name, saved.voiceGainPct(), saved.ducking(),
-		*saved.MicDeviceId, *saved.SpeakerDeviceId)
+		*saved.MicDeviceId, *saved.SpeakerDeviceId, saved.alwaysOnTop(), saved.closeToTray())
 	if a.debugMode() {
 		return nil // 联调模式只改内存，不落盘
 	}
@@ -702,6 +876,8 @@ func (a *App) GetState() map[string]interface{} {
 	server := a.cfg.Server
 	vol := a.volume
 	voiceAvailable := a.voiceURL != "" && a.voiceToken != ""
+	ontop := a.cfg.alwaysOnTop()
+	closeToTray := a.cfg.closeToTray()
 	a.mu.Unlock()
 
 	if p != nil {
@@ -732,6 +908,8 @@ func (a *App) GetState() map[string]interface{} {
 		"loopback":       isLoopbackAddr(server),
 		"version":        AppVersion,
 		"voiceAvailable": voiceAvailable,
+		"alwaysOnTop":    ontop,
+		"closeToTray":    closeToTray,
 	}
 }
 

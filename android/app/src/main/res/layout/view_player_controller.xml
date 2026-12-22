@@ -233,6 +233,74 @@
         android:paddingEnd="12dp"
         android:paddingBottom="6dp">
 
+        <!-- v1.0.1 issue #6 / #7：语音开关 + 通话音量合并控件。
+             它放在**控制条**里而不是成员抽屉：抽屉只在手机上全屏可达（平板上
+             openMembersDrawer 直接早退），所以原本的「对方语音音量」滑杆在平板与
+             非全屏播放时根本摸不到 —— 这就是「安卓端丢失语音通话音量调整」的根因。
+             同一块区域里既有开关（能不能听到对方）也有滑杆（0–200% 通话音量）。 -->
+        <LinearLayout
+            android:id="@+id/voicePanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="4dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:paddingStart="12dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="6dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/voice_call_title"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/voicePanelState"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="@string/voice_call_off"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <Switch
+                    android:id="@+id/voiceSwitch"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="@string/voice_call_title" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/voiceVolumeLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="@string/voice_volume_default"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <SeekBar
+                android:id="@+id/voiceVolumeSeek"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:contentDescription="@string/voice_volume_label"
+                android:max="200"
+                android:progress="100"
+                android:progressTint="@color/brand_light"
+                android:thumbTint="@color/brand_light" />
+        </LinearLayout>
+
         <SeekBar
             android:id="@+id/playerSeekBar"
             android:layout_width="match_parent"
@@ -360,6 +428,14 @@
                 style="@style/Widget.Sync.IconButton"
                 android:contentDescription="打开麦克风"
                 android:src="@drawable/ic_mic_off"
+                android:visibility="gone" />
+
+            <!-- 语音通话音量与开关（合并控件）的入口：点开就是 voicePanel -->
+            <ImageButton
+                android:id="@+id/btnVoiceVolume"
+                style="@style/Widget.Sync.IconButton"
+                android:contentDescription="@string/voice_panel_open"
+                android:src="@drawable/ic_voice_tune"
                 android:visibility="gone" />
 
             <ImageButton

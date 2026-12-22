@@ -27,10 +27,10 @@ echo 1.2.3.4:8995> server.txt    :: 填你的服务器地址
 
 ## 打包
 
-`打包.bat` → `dist\一起看-windows-console-v1.0.1.zip`（含 mpv，免安装）
+`打包.bat` → `dist\一起看-windows-console-v1.0.3.zip`（含 mpv，免安装）
 
 > 版本号在 `打包.bat` 顶部的 `set "VER="` 里改。产物名带 `console` 段，
-> 是为了不和图形版私用包 `dist\一起看-windows-v1.0.1.zip` 撞名——两处
+> 是为了不和图形版私用包 `dist\一起看-windows-v1.0.3.zip` 撞名——两处
 > 都会先 `del` 同名 zip，版本号一旦对齐就会互删。
 >
 > 注意：`打包.bat` 只在 `syncwatch-win.exe` **缺失**时才调 `build.bat`。

@@ -17,6 +17,7 @@ import {
   PingServer,
   SaveConfig,
   Seek,
+  SetAlwaysOnTop,
   SetRate,
   SetVideoRect,
   SetVolume,
@@ -28,13 +29,17 @@ import { EventsOn } from '../wailsjs/runtime/runtime'
 import {
   IconAlert, IconArrowRight, IconBack, IconCheck, IconClose, IconCopy,
   IconExitFullscreen, IconFilm, IconForward10, IconFullscreen, IconLink, IconLog,
-  IconMic, IconMicOff, IconMute, IconPause, IconPlay, IconPlus, IconRewind10,
+  IconMic, IconMicOff, IconMute, IconPause, IconPin, IconPlay, IconPlus, IconRewind10,
   IconSettings, IconSpeakerSlash, IconUsers, IconVolume,
 } from './Icons'
 import { useVoice } from './useVoice'
 import { useDucking } from './useDucking'
-import { listDevices, onDeviceChange, pickFallback, DEFAULT_DEVICE_ID } from './voice-devices'
+import { listDevices, onDeviceChange, planFallback, DEFAULT_DEVICE_ID, needsDevicePermission } from './voice-devices'
 import type { VoiceDeviceLists } from './voice-devices'
+import { requestMicPermission } from './voice'
+import { VoiceCallControl } from './VoiceCallControl'
+import { IDLE_HIDE_MS, canAutoHide, shouldHideControls, shouldHideCursor } from './idle-ui'
+import type { IdleContext } from './idle-ui'
 
 type Page = 'home' | 'create' | 'join' | 'player'
 type Panel = null | 'members' | 'settings' | 'logs'
@@ -113,6 +118,13 @@ export default function App() {
   const [full, setFull] = useState(false)
   const [scrubbing, setScrubbing] = useState(false)
   const [ctrlVisible, setCtrlVisible] = useState(true)
+  // issue #4：播放期间鼠标静止后连指针一起隐藏（原来只有全屏才隐藏控制条）
+  const [cursorHidden, setCursorHidden] = useState(false)
+  // 鼠标停在控制条/顶栏上时不自动隐藏——否则想点按钮还得先晃一下鼠标
+  const [hoverUi, setHoverUi] = useState(false)
+  // issue #9 / #10：窗口置顶、关窗最小化到托盘（都在 Go 侧持久化）
+  const [alwaysOnTop, setAlwaysOnTopState] = useState(false)
+  const [closeToTray, setCloseToTrayState] = useState(true)
   const [osd, setOsd] = useState('')
   // 加入房间时如果服务器告诉我们"这房间本来不存在"，说明进错了地方，
   // 必须阻断式提示，不能只用 Toast（设计稿 4.3）。
@@ -148,6 +160,8 @@ export default function App() {
   // 本文件不再出现 "if (voiceCfg)" 这类散落判断（§7.5）。
   const voice = useVoice({ active: page === 'player', toast })
   const vis = voice.voiceUiVisible()
+  // 会话读写口（设备切换用）。它是稳定引用，放进 effect 依赖里不会让设备列表反复重列。
+  const voiceSession = voice.session
 
   // 说话时压低影片音量（T06）：ducking 开关持久化在 config.ducking（缺省开）
   const [duckEnabled, setDuckEnabled] = useState(true)
@@ -157,6 +171,11 @@ export default function App() {
     }).catch(() => undefined)
   }, [])
 
+  // 稳定引用：避免每次 App 重渲染都让 useDucking 重新订阅电平回调
+  const applyVideoVolume = useCallback((v: number) => {
+    SetVolume(v).catch(() => undefined)
+  }, [])
+
   const duck = useDucking({
     enabled: duckEnabled,
     active: page === 'player',
@@ -164,8 +183,8 @@ export default function App() {
     paused,
     initialBase: volume,
     subscribeLevel: voice.subscribeLevel,
-    // 唯一的下发出口：ducking 决定发 base 还是 round(base*0.3)
-    apply: (v: number) => { SetVolume(v).catch(() => undefined) },
+    // 唯一的下发出口：ducking 决定发 base 还是压低值
+    apply: applyVideoVolume,
   })
 
   /* ---------- T07：语音设备（枚举 / 热插拔回退 / 重试麦克风） ---------- */
@@ -175,6 +194,13 @@ export default function App() {
   const [deviceLists, setDeviceLists] = useState<VoiceDeviceLists>(EMPTY_DEVICE_LISTS)
   const micDeviceRef = useRef('')
   const speakerDeviceRef = useRef('')
+  // issue #5：只做一次"要权限再列设备"，避免每次渲染/切页都弹麦克风授权
+  const devicesPrimed = useRef(false)
+  // issue #6：语音通话关掉再打开时恢复到这个音量（0 的话回默认 100%）
+  const lastVoiceGain = useRef(100)
+  useEffect(() => {
+    if (voice.gainPct > 0) lastVoiceGain.current = voice.gainPct
+  }, [voice.gainPct])
 
   /** 语音相关字段的持久化：一律 GetConfig() 合并后 SaveConfig，绝不用局部对象覆盖 server/name/lastVideo */
   const saveVoiceConfig = useCallback(async (patch: Record<string, unknown>) => {
@@ -192,6 +218,46 @@ export default function App() {
   }, [])
 
   // 启动：读已保存的设备选择 + 列一次设备
+  /**
+   * 列设备（issue #5）。
+   * askPermission=true 时：如果列表里一个真实设备都没有，先用 getUserMedia（音频）把权限拿到手
+   * 再列一次 —— WebView2（Chromium）未授权前 enumerateDevices 的 deviceId/label 全是空串，
+   * 过滤后只剩「系统默认」，这正是"只显示默认设备"的根因。
+   */
+  const refreshDevices = useCallback(async (askPermission: boolean, notify: boolean) => {
+    let lists = await listDevices()
+    if (askPermission && needsDevicePermission(lists)) {
+      const ok = await requestMicPermission()
+      LogMsg(`[voice] 设备列表为空，先要权限 permission=${ok}`)
+      if (ok) lists = await listDevices()
+    }
+    LogMsg(`[voice] devices mic=${lists.mics.length - 1} speaker=${lists.speakers.length - 1}`)
+    setDeviceLists(lists)
+
+    // QA P2-1：列表里一个真实设备都没有（= 还没授权，见 planFallback 注释）时，
+    // 只更新展示，绝不能拿"只有系统默认"去判定"用户上次选的设备不在了"——
+    // 那会把已保存的 deviceId 清成 '' 并落盘，等授权后就没有"上次选择"可沿用。
+    const micPlan = planFallback(micDeviceRef.current, lists.mics, lists)
+    if (micPlan.apply && micPlan.next !== micDeviceRef.current) {
+      LogMsg(`[voice] device fallback mic ${micDeviceRef.current || 'default'}→default`)
+      micDeviceRef.current = micPlan.next
+      setMicDeviceId(micPlan.next)
+      void saveVoiceConfig({ micDeviceId: micPlan.next })
+      void voiceSession()?.setMicDevice(micPlan.next)
+      if (notify) toast('麦克风已断开，已切回系统默认', 'warn')
+    }
+
+    const speakerPlan = planFallback(speakerDeviceRef.current, lists.speakers, lists)
+    if (speakerPlan.apply && speakerPlan.next !== speakerDeviceRef.current) {
+      LogMsg(`[voice] device fallback speaker ${speakerDeviceRef.current || 'default'}→default`)
+      speakerDeviceRef.current = speakerPlan.next
+      setSpeakerDeviceId(speakerPlan.next)
+      void saveVoiceConfig({ speakerDeviceId: speakerPlan.next })
+      void voiceSession()?.setSpeakerDevice(speakerPlan.next)
+      if (notify) toast('扬声器已断开，已切回系统默认', 'warn')
+    }
+  }, [saveVoiceConfig, toast, voiceSession])
+
   useEffect(() => {
     GetConfig().then((c: any) => {
       if (typeof c?.micDeviceId === 'string') {
@@ -205,39 +271,25 @@ export default function App() {
     }).catch(() => undefined)
 
     let alive = true
-    const refresh = async (notify: boolean) => {
-      const lists = await listDevices()
+    void (async () => {
       if (!alive) return
-      setDeviceLists(lists)
-
-      const nextMic = pickFallback(micDeviceRef.current, lists.mics)
-      if (nextMic !== micDeviceRef.current) {
-        LogMsg(`[voice] device fallback mic ${micDeviceRef.current || 'default'}→default`)
-        micDeviceRef.current = nextMic
-        setMicDeviceId(nextMic)
-        void saveVoiceConfig({ micDeviceId: nextMic })
-        void voice.session()?.setMicDevice(nextMic)
-        if (notify) toast('麦克风已断开，已切回系统默认', 'warn')
-      }
-
-      const nextSpeaker = pickFallback(speakerDeviceRef.current, lists.speakers)
-      if (nextSpeaker !== speakerDeviceRef.current) {
-        LogMsg(`[voice] device fallback speaker ${speakerDeviceRef.current || 'default'}→default`)
-        speakerDeviceRef.current = nextSpeaker
-        setSpeakerDeviceId(nextSpeaker)
-        void saveVoiceConfig({ speakerDeviceId: nextSpeaker })
-        void voice.session()?.setSpeakerDevice(nextSpeaker)
-        if (notify) toast('扬声器已断开，已切回系统默认', 'warn')
-      }
-    }
-    void refresh(false) // 启动时只回退不提示（避免开机弹提示，§3.6）
-    const off = onDeviceChange(() => { void refresh(true) })
+      await refreshDevices(false, false) // 启动时只回退不提示（避免开机弹提示，§3.6）
+    })()
+    const off = onDeviceChange(() => { void refreshDevices(true, true) })
     return () => {
       alive = false
       off()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [saveVoiceConfig, toast])
+  }, [refreshDevices])
+
+  // issue #5：真正有语音能力（进到带语音的房间）后，补一次"要权限再列设备"。
+  // 只在语音可用时做：没有语音的房间不该弹麦克风授权。
+  useEffect(() => {
+    if (!vis.devices || devicesPrimed.current) return
+    devicesPrimed.current = true
+    void refreshDevices(true, false)
+  }, [vis.devices, refreshDevices])
 
   const chooseMic = async (deviceId: string) => {
     micDeviceRef.current = deviceId
@@ -258,8 +310,8 @@ export default function App() {
     const ok = await voice.retryMic()
     LogMsg(`[voice] retry mic ok=${ok}`)
     if (ok) {
-      // 设备列表也会随授权变化（label 从空变成真名），重列一次
-      setDeviceLists(await listDevices())
+      // 设备列表也会随授权变化（issue #5：授权前 deviceId/label 都是空串），重列一次
+      await refreshDevices(false, false)
     }
   }
 
@@ -274,7 +326,7 @@ export default function App() {
       <div className="settings-row">
         <div className="settings-row-main">
           <span className="settings-row-title">说话时压低影片音量</span>
-          <span className="dim small">说话时影片音量降到 30%，安静约 1 秒后恢复</span>
+          <span className="dim small">检测到说话音量明显高于环境噪声时才把影片降到约 30%（最低保留 8%），安静约 1 秒恢复；单纯开麦不会压低</span>
         </div>
         <label className="switch" data-voice="ducking" title="说话时压低影片音量">
           <input
@@ -417,6 +469,9 @@ export default function App() {
     GetConfig().then((c: any) => {
       if (c?.server) setServer(c.server)
       if (c?.name) setName(c.name)
+      // issue #9 / #10：窗口置顶与"关窗最小化到托盘"都从配置还原
+      if (typeof c?.alwaysOnTop === 'boolean') setAlwaysOnTopState(c.alwaysOnTop)
+      if (typeof c?.closeToTray === 'boolean') setCloseToTrayState(c.closeToTray)
     }).catch(() => { })
     GetState().then((s: any) => { if (s?.version) setVersion(String(s.version)) }).catch(() => { })
     EventsOn('host:error', (m: string) => setError(String(m)))
@@ -518,26 +573,51 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page])
 
-  // 全屏：鼠标静止 2 秒后隐藏控制条
+  // 播放期鼠标与控制条自动隐藏（issue #4）。
+  // 以前只有全屏才隐藏控制条，窗口态播放时鼠标一直赖在画面上；
+  // 现在两种状态共用一套判定（见 idle-ui.ts）：暂停 / 开抽屉 / 拖进度条 / 弹窗 /
+  // 鼠标停在控制条上，都能让隐藏"让路"，一动鼠标立刻恢复。
   useEffect(() => {
-    if (!full) {
+    const ctx: IdleContext = {
+      page,
+      full,
+      paused,
+      panelOpen: panel !== null,
+      scrubbing,
+      modalOpen: confirmLeave || joinWarn !== null,
+      hoveringUi: hoverUi,
+    }
+    window.clearTimeout(hideTimer.current)
+    setCursorHidden(false)
+    if (!canAutoHide(ctx)) {
       setCtrlVisible(true)
       return
     }
-    const wake = () => {
-      setCtrlVisible(true)
+    const arm = () => {
       window.clearTimeout(hideTimer.current)
-      hideTimer.current = window.setTimeout(() => setCtrlVisible(false), 2000)
+      hideTimer.current = window.setTimeout(() => {
+        if (shouldHideCursor(ctx)) setCursorHidden(true)
+        if (shouldHideControls(ctx)) setCtrlVisible(false)
+      }, IDLE_HIDE_MS)
     }
-    wake()
+    const wake = () => {
+      setCursorHidden(false)
+      setCtrlVisible(true)
+      arm()
+    }
+    arm()
     window.addEventListener('mousemove', wake)
+    window.addEventListener('mousedown', wake)
     window.addEventListener('keydown', wake)
+    window.addEventListener('wheel', wake)
     return () => {
       window.removeEventListener('mousemove', wake)
+      window.removeEventListener('mousedown', wake)
       window.removeEventListener('keydown', wake)
+      window.removeEventListener('wheel', wake)
       window.clearTimeout(hideTimer.current)
     }
-  }, [full])
+  }, [page, full, paused, panel, scrubbing, confirmLeave, joinWarn, hoverUi])
 
   const pickVideo = async () => {
     setError('')
@@ -653,6 +733,35 @@ export default function App() {
     }
   }
 
+  /** 窗口置顶开关（issue #9）：Go 侧立即生效并落盘，重启后由 domReady 还原 */
+  const toggleAlwaysOnTop = async (on: boolean) => {
+    try {
+      const v = await SetAlwaysOnTop(on)
+      setAlwaysOnTopState(Boolean(v))
+      showOsd(v ? '窗口已置顶' : '已取消置顶')
+      toast(v ? '窗口已置顶，始终显示在最前' : '已取消窗口置顶')
+    } catch (e: any) {
+      toast(String(e), 'error')
+    }
+  }
+
+  /** 关窗最小化到托盘（issue #10）：关掉就恢复"点关闭直接退出程序"的老行为 */
+  const toggleCloseToTray = async (on: boolean) => {
+    setCloseToTrayState(on)
+    try {
+      const c: any = await GetConfig()
+      await SaveConfig({
+        server: c?.server ?? '',
+        name: c?.name ?? '',
+        lastVideo: c?.lastVideo ?? '',
+        closeToTray: on,
+      } as any)
+      toast(on ? '关闭窗口后将最小化到托盘，程序仍在后台运行' : '关闭窗口将直接退出程序')
+    } catch (e: any) {
+      LogMsg('[window] 保存 closeToTray 失败: ' + String(e))
+    }
+  }
+
   const nudgeVolume = (delta: number) => {
     const target = Math.max(0, Math.min(100, volume + delta))
     if (target === volume) return
@@ -689,6 +798,7 @@ export default function App() {
     setDur(0)
     setPaused(true)
     setCtrlVisible(true)
+    setCursorHidden(false)
   }
 
   // 播放页键盘快捷键：空格播放/暂停，左右快进快退，上下调音量，
@@ -834,6 +944,8 @@ export default function App() {
             onClose={() => setPanel(null)}
             onSave={async () => { await SaveConfig({ server, name } as any); setPanel(null); toast('设置已保存') }}
             voiceBody={voiceSettingsBody}
+            alwaysOnTop={alwaysOnTop} onToggleAlwaysOnTop={(v) => { void toggleAlwaysOnTop(v) }}
+            closeToTray={closeToTray} onToggleCloseToTray={(v) => { void toggleCloseToTray(v) }}
           />
         )}
         {panel === 'logs' && <LogsPanel logs={logs} onClose={() => setPanel(null)} onClear={async () => { await ClearLogs(); setLogs(''); toast('日志已清空') }} />}
@@ -912,6 +1024,8 @@ export default function App() {
             onClose={() => setPanel(null)}
             onSave={async () => { await SaveConfig({ server, name } as any); setPanel(null); toast('设置已保存') }}
             voiceBody={voiceSettingsBody}
+            alwaysOnTop={alwaysOnTop} onToggleAlwaysOnTop={(v) => { void toggleAlwaysOnTop(v) }}
+            closeToTray={closeToTray} onToggleCloseToTray={(v) => { void toggleCloseToTray(v) }}
           />
         )}
         {panel === 'logs' && <LogsPanel logs={logs} onClose={() => setPanel(null)} onClear={async () => { await ClearLogs(); setLogs(''); toast('日志已清空') }} />}
@@ -922,7 +1036,7 @@ export default function App() {
   const showPanel = panel === 'members'
   const connLabel = conn === 'connected' ? '已连接' : conn === 'reconnecting' ? '重连中…' : conn === 'connecting' ? '连接中' : '已断开'
   return (
-    <div className={`app player ${full ? 'is-full' : ''} ${ctrlVisible ? '' : 'hide-ctrl'}`}>
+    <div className={`app player ${full ? 'is-full' : ''} ${ctrlVisible ? '' : 'hide-ctrl'} ${cursorHidden ? 'hide-cursor' : ''}`}>
       <div className={`stage ${showPanel ? 'with-panel' : ''}`}>
         <div className="video-wrap clickable" ref={videoRef}
           onClick={onSurfaceClick}
@@ -932,7 +1046,9 @@ export default function App() {
 
         {osd && <div className="osd mono">{osd}</div>}
 
-        <div className="overlay top">
+        <div className="overlay top"
+          onMouseEnter={() => setHoverUi(true)}
+          onMouseLeave={() => setHoverUi(false)}>
           <div className="title-line">
             <span className="film-name">{video?.name || '本地视频'}</span>
             <button className="room-chip" onClick={() => { CopyText(room); toast(`房间码 ${room} 已复制`) }}>
@@ -951,6 +1067,14 @@ export default function App() {
             <span className="dur-chip mono">{fmtTime(pos)} / {fmtTime(dur)}</span>
           </div>
           <div className="top-actions">
+            {/* issue #9：播放期间一键置顶（状态落盘，重启沿用） */}
+            <button className={`icon-btn ${alwaysOnTop ? 'on' : ''}`}
+              data-window="always-on-top"
+              title={alwaysOnTop ? '取消置顶' : '窗口置顶（始终在最前）'}
+              aria-pressed={alwaysOnTop}
+              onClick={() => { void toggleAlwaysOnTop(!alwaysOnTop) }}>
+              <IconPin size={18} />
+            </button>
             <button className={`icon-btn ${otherDur ? 'has-warn' : ''}`}
               title={otherDur ? '有成员片源时长不一致' : '成员'}
               onClick={() => setPanel(showPanel ? null : 'members')}>
@@ -995,24 +1119,18 @@ export default function App() {
             </div>
             {otherDur && <div className="members-tip">有成员片源时长不一致，可能越看越歪</div>}
 
-            {/* 语音区：§5.4 成员面板「列表 → 语音 → 服务器」；不可用时整段不占位 */}
+            {/* 语音区：§5.4 成员面板「列表 → 语音 → 服务器」；不可用时整段不占位。
+                issue #6：「语音开关」与「语音通话音量」已合并成同一个控件（VoiceCallControl），
+                不再是一个开关在控制条、一个滑杆埋在成员面板的两处分散布局。 */}
             {vis.gain && (
               <div className="voice-gain" data-voice="gain">
-                <div className="voice-gain-head">
-                  <span>对方语音音量 {voice.gainPct}%</span>
-                  {voice.remoteMuted && <span className="voice-gain-muted">已静音</span>}
-                </div>
-                <input
-                  className="voice-gain-slider"
-                  type="range"
-                  min={0}
-                  max={200}
-                  step={10}
-                  value={voice.gainPct}
-                  onChange={(e) => voice.setGainPct(Number(e.currentTarget.value))}
-                  aria-label="对方语音音量"
+                <VoiceCallControl
+                  muted={voice.remoteMuted}
+                  gainPct={voice.gainPct}
+                  lastGainPct={lastVoiceGain.current}
+                  onToggleMuted={voice.toggleRemoteMuted}
+                  onGainChange={voice.setGainPct}
                 />
-                <div className="voice-gain-hint">只改本机播放音量，不改变对方麦克风</div>
               </div>
             )}
             {vis.notice && (
@@ -1029,7 +1147,9 @@ export default function App() {
           </aside>
         )}
 
-        <div className="overlay bottom">
+        <div className="overlay bottom"
+          onMouseEnter={() => setHoverUi(true)}
+          onMouseLeave={() => setHoverUi(false)}>
           {error && (
             <div className="blocking">
               <IconAlert size={18} />
@@ -1161,6 +1281,8 @@ export default function App() {
           onClose={() => setPanel(null)}
           onSave={async () => { await SaveConfig({ server, name } as any); setPanel(null); toast('设置已保存') }}
           voiceBody={voiceSettingsBody}
+          alwaysOnTop={alwaysOnTop} onToggleAlwaysOnTop={(v) => { void toggleAlwaysOnTop(v) }}
+          closeToTray={closeToTray} onToggleCloseToTray={(v) => { void toggleCloseToTray(v) }}
         />
       )}
       {panel === 'logs' && <LogsPanel logs={logs} onClose={() => setPanel(null)} onClear={async () => { await ClearLogs(); setLogs(''); toast('日志已清空') }} />}
@@ -1190,6 +1312,12 @@ function SettingsPanel(props: {
   onClose: () => void; onSave: () => void
   /** v1.0 语音分区：T08 先立骨架，控件由 T06（ducking）/ T07（设备）填入 */
   voiceBody?: ReactNode
+  /** issue #9：窗口置顶开关（立即生效 + 落盘） */
+  alwaysOnTop: boolean
+  onToggleAlwaysOnTop: (on: boolean) => void
+  /** issue #10：关窗是否最小化到托盘（立即生效 + 落盘） */
+  closeToTray: boolean
+  onToggleCloseToTray: (on: boolean) => void
 }) {
   const loopback = isLoopback(props.server)
   return (
@@ -1240,6 +1368,41 @@ function SettingsPanel(props: {
           <div className="note">
             <IconLink size={15} />
             <span>播放器使用程序目录下的 <code>mpv\mpv.exe</code>；找不到时可用环境变量 <code>SYNCWATCH_MPV</code> 指定。</span>
+          </div>
+
+          {/* issue #9 / #10：窗口行为 —— 置顶与关窗最小化到托盘（都立即生效并写进配置） */}
+          <div className="settings-section" data-window-settings>
+            <div className="settings-section-head">窗口</div>
+            <div className="settings-section-body">
+              <div className="settings-row">
+                <div className="settings-row-main">
+                  <span className="settings-row-title">窗口置顶（始终在最前）</span>
+                  <span className="dim small">播放时不被别的窗口遮住；状态会记住，下次启动沿用</span>
+                </div>
+                <label className="switch" data-window="always-on-top" title="窗口置顶">
+                  <input
+                    type="checkbox"
+                    checked={props.alwaysOnTop}
+                    onChange={(e) => props.onToggleAlwaysOnTop(e.currentTarget.checked)}
+                  />
+                  <span className="switch-track" />
+                </label>
+              </div>
+              <div className="settings-row">
+                <div className="settings-row-main">
+                  <span className="settings-row-title">关闭窗口后最小化到托盘</span>
+                  <span className="dim small">开启后点关闭不退出程序，仍在后台在线；从托盘菜单可彻底退出</span>
+                </div>
+                <label className="switch" data-window="close-to-tray" title="关闭窗口后最小化到托盘">
+                  <input
+                    type="checkbox"
+                    checked={props.closeToTray}
+                    onChange={(e) => props.onToggleCloseToTray(e.currentTarget.checked)}
+                  />
+                  <span className="switch-track" />
+                </label>
+              </div>
+            </div>
           </div>
 
           <div className="note">

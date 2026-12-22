@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- v1 服务器为 ws:// 明文 WebSocket，允许用户自定义任意服务器地址 -->
+    <!-- v1 服务器为 ws:// 明文 WebSocket，且服务器地址由用户在首页自己填，
+         所以只能放开 base-config 的明文流量：写死域名白名单会让"换成朋友的服务器"直接连不上。
+         为此做的补偿（issue #8）：
+           - 应用没有 http 明文下载/更新能力，明文只用于同步信令与语音信令；
+           - 没有导出组件对外接收数据（见 AndroidManifest.xml 的 exported 声明）；
+           - 清单里不再重复声明 android:usesCleartextTraffic —— 有 networkSecurityConfig 时
+             该属性本来就被忽略，去掉可少一个"明文"静态扫描信号。 -->
     <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

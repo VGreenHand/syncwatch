@@ -4,36 +4,38 @@
  * ## 三态分离（这是 US-8 AC4「不会恢复错音量」的根）
  *
  *   volumeBase   : 用户"意图值"（0..100）。只在【用户主动改】或【进房初始化】时变。
- *   volumeApplied: 最近一次真正下发给 mpv 的值（下沉时 = round(base*0.3)）。
+ *   volumeApplied: 最近一次真正下发给 mpv 的值（下沉时 = 压低后的值）。
  *   ducking      : 当前是否处于压低态。
  *
  * 下沉只动 `applied`，用户改音量只动 `base` —— 两者物理分离，所以"下沉期间手调滑杆"
  * 之后松口会恢复到**新 base**，而不是回到下沉前的旧值（AC4）。
  *
- * ## 阈值（真机需重调）
+ * ## 触发条件（v1.0.2 重做，修「开麦就压低、影片一直像静音」）
  *
- * T00 在本机实测：真人环境噪声下麦克风 RMS 峰值约 0.023 / 均值 0.011，
- * 因此这里先用 RMS_ON=0.020、RMS_OFF=0.012 起步。**进真机/真麦后必须按实际说话峰值再调**：
- * 说话时峰值应稳定高于 RMS_ON（建议 3–5 倍），环境噪声应低于 RMS_OFF；
- * 只改下面两个常量即可，不需要动状态机。
+ * 必须同时满足：
+ *   1. 设置开关开 / 在播放页 / 麦克风开着 / 未暂停；
+ *   2. **检测到说话音量**（自适应环境底噪 + 高阈值 + 连续 3 帧，见 ducking-detector.ts）。
+ *      —— 单纯"打开麦克风"不压低；只有麦克风电平明显高于环境底噪（默认 ≥ max(4.5%, 3×底噪)）
+ *      并持续约 150ms 才判定为说话；安静约 1 秒后恢复。
  *
- * 防抖：`> RMS_ON` 连续 3 帧（≈150ms）判"开口"；`< RMS_OFF` 持续 1000ms 判"安静"。
- * 两阈值之间保持现状（滞回），避免电平在阈值附近抖动导致音量来回跳。
+ * 压低目标约为 base 的 30%，但保留可听下限（DUCK_FLOOR）：绝不把影片压到 0（静音）。
+ * 另加看门狗：压低态若 1.5s 收不到任何电平采样（设备被拔/分析器卡死），自动恢复 base，
+ * 避免音量永远停在压低值回不来（v1.0.1 QA 报告 O-1）。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { LogMsg } from '../wailsjs/go/main/App'
+import {
+  DUCK_FLOOR,
+  DUCK_RATIO,
+  DuckingDetector,
+  duckedVolume,
+  type DuckSampleResult,
+} from './ducking-detector'
 
-/** 开口阈值（RMS，0..1） */
-export const RMS_ON = 0.020
-/** 安静阈值（RMS，0..1） */
-export const RMS_OFF = 0.012
-/** 连续多少帧高于 RMS_ON 判为开口（电平 50ms/帧 → 150ms） */
-const FRAMES_ON = 3
-/** 低于 RMS_OFF 持续多久判为安静 */
-const QUIET_MS = 1000
-/** 压低比例：说话时影片音量 = round(base * 0.3) */
-const DUCK_RATIO = 0.3
+export { DUCK_FLOOR, DUCK_RATIO, duckedVolume }
+/** 压低态超过多久收不到电平采样就强制恢复（毫秒） */
+export const SAMPLE_WATCHDOG_MS = 1500
 
 export interface UseDuckingOptions {
   /** 用户设置里的「说话时压低影片音量」开关 */
@@ -78,8 +80,9 @@ export function useDucking(opts: UseDuckingOptions): UseDuckingApi {
   const baseRef = useRef<number>(clampVolume(opts.initialBase))
   const appliedRef = useRef<number>(clampVolume(opts.initialBase))
   const duckingRef = useRef<boolean>(false)
-  const loudFrames = useRef<number>(0)
-  const quietSince = useRef<number>(0)
+  /** 最近一次收到采样的时间（看门狗用） */
+  const lastSampleAt = useRef<number>(0)
+  const detectorRef = useRef<DuckingDetector>(new DuckingDetector())
   /** 最近一次运行时条件（电平回调里读，避免闭包拿到旧值） */
   const condRef = useRef({ enabled, active, micOn, paused })
   condRef.current = { enabled, active, micOn, paused }
@@ -101,8 +104,8 @@ export function useDucking(opts: UseDuckingOptions): UseDuckingApi {
   /** 立即恢复（幂等）：只在下沉态才下发，避免"没压低也发一条"的多余 IPC */
   const duckEnd = useCallback(
     (reason: string) => {
-      loudFrames.current = 0
-      quietSince.current = 0
+      detectorRef.current.forceEnd()
+      lastSampleAt.current = 0
       if (!duckingRef.current) return
       duckingRef.current = false
       setDucking(false)
@@ -112,50 +115,43 @@ export function useDucking(opts: UseDuckingOptions): UseDuckingApi {
     [send],
   )
 
-  const duckStart = useCallback(() => {
-    const c = condRef.current
-    if (duckingRef.current) return
-    if (!c.enabled || !c.active || !c.micOn) return
-    if (c.paused) return
-    // base==0：已经静音了，再"压到 0"没有可听变化，还会在恢复时留下错误值 —— 直接跳过
-    if (baseRef.current === 0) return
-    duckingRef.current = true
-    setDucking(true)
-    const ducked = Math.max(0, Math.round(baseRef.current * DUCK_RATIO))
-    LogMsg(`[voice] duck start base=${baseRef.current}→${ducked}`)
-    send(ducked)
-  }, [send])
+  const duckStart = useCallback(
+    (info: DuckSampleResult) => {
+      const c = condRef.current
+      if (duckingRef.current) return
+      if (!c.enabled || !c.active || !c.micOn) return
+      if (c.paused) return
+      // base 已静音（0）或太低（<= 1）：没有可压的余量，跳过，避免恢复时留下错误值
+      if (baseRef.current <= 1) return
+      const ducked = duckedVolume(baseRef.current)
+      if (ducked >= baseRef.current) return
+      duckingRef.current = true
+      setDucking(true)
+      LogMsg(
+        `[voice] duck start base=${baseRef.current}→${ducked} rms=${info.rms.toFixed(3)} ` +
+          `floor=${info.noiseFloor.toFixed(3)} on=${info.onThreshold.toFixed(3)}`,
+      )
+      send(ducked)
+    },
+    [send],
+  )
 
-  /** 电平 → 双阈值 → 下沉/恢复 */
+  /** 电平 → 语音检测（自适应底噪 + 双阈值）→ 下沉/恢复 */
   const onSample = useCallback(
     (rms: number) => {
       const c = condRef.current
       if (!c.enabled || !c.active || !c.micOn || c.paused) {
-        // 任何一个前置条件不成立都立即恢复，且不计帧
         duckEnd('cond-off')
         return
       }
-      if (rms > RMS_ON) {
-        quietSince.current = 0
-        loudFrames.current += 1
-        if (loudFrames.current >= FRAMES_ON) {
-          duckStart()
-        }
-        return
+      const now = Date.now()
+      lastSampleAt.current = now
+      const res = detectorRef.current.feed(rms, now)
+      if (res.started) {
+        duckStart(res)
+      } else if (res.ended) {
+        duckEnd('quiet')
       }
-      loudFrames.current = 0
-      if (rms < RMS_OFF) {
-        if (duckingRef.current) {
-          const now = Date.now()
-          if (quietSince.current === 0) {
-            quietSince.current = now
-          } else if (now - quietSince.current >= QUIET_MS) {
-            duckEnd('quiet')
-          }
-        }
-        return
-      }
-      // 处于两阈值之间：保持现状（滞回），不动计时器也不清计时器
     },
     [duckStart, duckEnd],
   )
@@ -175,25 +171,38 @@ export function useDucking(opts: UseDuckingOptions): UseDuckingApi {
         send(next)
         return
       }
-      // 压低中：只记 base，不下发。若压到 0 说明用户主动静音，也就没有"可压"的余量了，
-      // 直接结束下沉并下发 0（否则松口后会恢复成 30% 这种奇怪值）。
+      // 压低中：只记 base，不下发。若压到 0 说明用户主动静音，直接结束下沉并下发 0。
       if (next === 0) {
         duckingRef.current = false
         setDucking(false)
+        detectorRef.current.forceEnd()
         send(0)
       }
     },
     [send],
   )
 
-  // 运行时条件变化：关麦 / 关开关 / 离房 / 暂停 → 立即恢复
+  // 运行时条件变化：关麦 / 关开关 / 离房 / 暂停 → 立即恢复，并重置检测器（下次开麦重新估底噪）
   useEffect(() => {
-    loudFrames.current = 0
-    quietSince.current = 0
     if (!enabled || !active || !micOn || paused) {
       duckEnd('cond-change')
+      detectorRef.current.reset()
     }
   }, [enabled, active, micOn, paused, duckEnd])
+
+  // 看门狗：压低态超过 SAMPLE_WATCHDOG_MS 没收到采样 → 强制恢复，避免永远停在压低值
+  useEffect(() => {
+    if (!ducking) return
+    const timer = window.setInterval(() => {
+      if (!duckingRef.current) return
+      const now = Date.now()
+      if (lastSampleAt.current > 0 && now - lastSampleAt.current > SAMPLE_WATCHDOG_MS) {
+        LogMsg(`[voice] duck watchdog: no sample for ${now - lastSampleAt.current}ms`)
+        duckEnd('watchdog')
+      }
+    }, 250)
+    return () => window.clearInterval(timer)
+  }, [ducking, duckEnd])
 
   // 进播放页/初始化时同步 base（GetState().volume 到了之后调用 setBase）
   useEffect(() => {
