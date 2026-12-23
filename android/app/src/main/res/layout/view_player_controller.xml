@@ -37,6 +37,19 @@
             android:textColor="@color/text_primary"
             android:textSize="15sp" />
 
+        <!-- issue #12：全屏时在顶部控制栏显示当前真实时间（随控制栏一起显隐） -->
+        <TextClock
+            android:id="@+id/controllerClock"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:fontFamily="monospace"
+            android:format12Hour="HH:mm"
+            android:format24Hour="HH:mm"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/controllerRoomBadge"
             android:layout_width="wrap_content"
