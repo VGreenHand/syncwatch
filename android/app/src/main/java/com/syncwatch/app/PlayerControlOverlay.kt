@@ -12,6 +12,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
+import android.widget.TextClock
 import android.widget.TextView
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -56,6 +57,7 @@ class PlayerControlOverlay @JvmOverloads constructor(
     private val bottomBar: View
     private val centerControls: View
     private val titleView: TextView
+    private val clock: TextClock
     private val roomBadge: TextView
     private val btnBack: ImageButton
     private val btnPlayPause: ImageButton
@@ -114,6 +116,7 @@ class PlayerControlOverlay @JvmOverloads constructor(
         bottomBar = findViewById(R.id.controllerBottomBar)
         centerControls = findViewById(R.id.centerControls)
         titleView = findViewById(R.id.controllerTitle)
+        clock = findViewById(R.id.controllerClock)
         roomBadge = findViewById(R.id.controllerRoomBadge)
         btnBack = findViewById(R.id.btnControllerBack)
         btnPlayPause = findViewById(R.id.btnPlayPause)
@@ -372,6 +375,8 @@ class PlayerControlOverlay @JvmOverloads constructor(
 
     fun setFullscreen(fullscreen: Boolean) {
         isFullscreen = fullscreen
+        // issue #12：全屏顶部控制栏显示当前真实时间（随控制栏整体显隐）
+        clock.visibility = if (fullscreen) VISIBLE else GONE
         roomBadge.visibility = if (fullscreen) VISIBLE else GONE
         btnLock.visibility = if (fullscreen) VISIBLE else GONE
         // v1.0：平板没有成员抽屉（成员常列在右栏），所以成员按钮在平板上恒 GONE；
