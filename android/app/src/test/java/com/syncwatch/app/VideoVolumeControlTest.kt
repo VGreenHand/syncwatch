@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * v1.0.3 issue #11：视频音量（ExoPlayer.volume 0–100%）的边界——
+ * v1.0.4 issue #11：视频音量（ExoPlayer.volume 0–100%）的边界——
  * 越界收敛、恢复默认、百分比到增益的换算必须与滑杆/持久化保持一致。
  */
 class VideoVolumeControlTest {

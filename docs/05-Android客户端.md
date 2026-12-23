@@ -2,7 +2,7 @@
 
 Kotlin + Media3(ExoPlayer) + OkHttp WebSocket，minSdk 24（Android 7.0+），仅 APK 侧载分发。
 
-> 当前版本 **1.0.3**（versionCode 14）：在 1.0.2 的基础上继续收敛安装误报——把 LiveKit SDK 合并进来的录屏前台服务 `ScreenCaptureService` 从合并清单移除（只做语音、全仓无录屏调用；此前只删了录屏权限、没删服务组件）。1.0.2 在 1.0.1 的基础上补齐语音通话控件入口（控制条「滑杆」图标打开合并后的开关 + 0–200% 音量；Android 端新增 `VoiceCallControl` 统一逻辑）、修正界面文案与安装包签名配置；1.0.0 起引入**平板专用横屏界面**——`smallestScreenWidthDp ≥ 600` 判为平板、整个应用固定横屏、首页“左表单 + 右品牌区”、播放页“左视频 + 右 340dp 常驻信息栏”、全屏隐藏右栏且退出仍为横屏。手机端界面与手势逐项不变。
+> 当前版本 **1.0.4**（versionCode 15）：在 1.0.3 的基础上新增本地诊断日志与脱敏导出（首页「高级设置」与成员抽屉两处入口，7 天 / 2 MB 自动清理，密码与语音 token 脱敏）、控制条音量弹层新增「视频音量」0–100%（与通话音量 0–200% 同面板独立可调，弹层打开时以透明遮罩拦截底层手势防止误触）、全屏顶部控制栏显示当前系统时间（`HH:mm`）；成员抽屉的旧语音音量滑杆已移除，语音音量统一收口到控制条音量弹层。1.0.3 收敛安装误报（把 LiveKit SDK 合并进来的录屏前台服务 `ScreenCaptureService` 从合并清单移除；只做语音、全仓无录屏调用）；1.0.2 在 1.0.1 的基础上补齐语音通话控件入口（控制条「滑杆」图标打开合并后的开关 + 0–200% 音量；Android 端新增 `VoiceCallControl` 统一逻辑）、修正界面文案与安装包签名配置；1.0.0 起引入**平板专用横屏界面**——`smallestScreenWidthDp ≥ 600` 判为平板、整个应用固定横屏、首页“左表单 + 右品牌区”、播放页“左视频 + 右 340dp 常驻信息栏”、全屏隐藏右栏且退出仍为横屏。手机端界面与手势逐项不变。
 > 服务端与同步协议未变，可以和 v0.6.x 手机、v0.5.1 与 v1.0 的 Windows 客户端直接互通。
 
 ## 安装
@@ -149,7 +149,7 @@ build-apk.bat
 1. 按 `local-env.bat` 的 `JAVA_HOME` → `C:\Program Files\Java\jdk-17*` → `C:\Program Files\Eclipse Adoptium\jdk-17*` 顺序自动找 JDK 17（脚本内不写任何本机绝对路径，路径都放 gitignored 的 `local-env.bat`）；
 2. 按 `ANDROID_HOME` → `%LOCALAPPDATA%\Android\Sdk` 找 SDK，并写入临时 `local.properties`；
 3. **把工程复制到 `%TEMP%\syncwatch-android-build`** 再编译 —— 早期是为了绕开 AGP 的中文路径检查；现在仓库在 `android/gradle.properties` 里**默认开了 `android.overridePathCheck=true`**，所以项目路径或 `%TEMP%` 含中文也能构建（该选项 AGP 标记为 experimental，构建时会打一条 `WARNING ... is experimental`，可忽略）。这一步保留下来还有个好处：不在源码树里留 `build/`、`.gradle/` 中间产物；
-4. 产物拷到 `dist\一起看-android-v1.0.3.apk`（release 签名，可直接侧载）。
+4. 产物拷到 `dist\一起看-android-v1.0.4.apk`（release 签名，可直接侧载）。
 
 ### 单元测试
 

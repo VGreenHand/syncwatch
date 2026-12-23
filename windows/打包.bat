@@ -3,10 +3,10 @@ chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
 
-set "VER=v1.0.3"
+set "VER=v1.0.4"
 
 rem ============================================================
-rem  打包成可分发压缩包：dist\一起看-windows-console-v1.0.3.zip
+rem  打包成可分发压缩包：dist\一起看-windows-console-v1.0.4.zip
 rem  对方解压后双击「启动观影.bat」即可，无需安装任何东西
 rem
 rem  ALWAYS rebuild before packaging. The old logic only compiled when

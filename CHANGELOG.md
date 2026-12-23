@@ -38,6 +38,12 @@
   - **版本**：`versionCode` 14 / `versionName` 1.0.3；Windows 图形版与控制台版同步标为 v1.0.3（无功能改动，仅版本号与重新打包）
   - **说明**：`BulimiaTGen` 属腾讯对自签名/未知来源包的已知误报家族，源码侧高危特征已清尽（冗余明文属性、v1 签名、录屏服务组件），但实测 v1.0.3 **依然报毒**——已知为**华为、OPPO 系统**误报（其安全检测由腾讯、360 提供支持，厂商自身也在纵容）；纯代码手段已无法消除，误报申诉/上报没有实际意义，见 [docs/12](docs/12-Android安装误报排查与缓解.md)
   - 产物：`一起看-android-v1.0.3.apk`（私用）/ `syncwatch-android-v1.0.3-release.apk`（公开）/ `一起看-windows-v1.0.3.zip`（带地址）/ `syncwatch-windows-gui-v1.0.3.zip`（公开）；旧包移入 `dist/archive/`
+- `v1.0.4` Android 体验与排障增强（Issues #11–#13，整合外部 PR #13–#15）：
+  - **本地诊断日志**：新增 `DiagnosticLog.kt`，事件按天写入应用私有目录并自动清理（7 天 / 2 MB）；入房密码记录为 `password=***`、语音 token 只记录长度、心跳按 30 秒汇总。首页「高级设置」与成员抽屉底部各新增「导出诊断日志」入口，经 FileProvider 调用系统分享面板导出合并后的 `.txt`；日志含服务器地址，仅在本机生成、由用户主动导出。
+  - **音量弹层与视频音量**：控制条「滑杆」按钮打开的 `voicePanel` 新增「视频音量」0–100%（只改 `ExoPlayer.volume`，与通话音量 0–200% 独立持久化，可在同一弹层同时调节）；弹层打开期间显示全屏透明遮罩，拦截底层手势、播放键、进度条与自动隐藏，点击空白处仅收起弹层。成员抽屉中旧的「对方语音音量」滑杆已移除，语音音量统一收口到控制条弹层。
+  - **全屏系统时间**：全屏播放顶部控制栏新增 `TextClock`（`HH:mm`，随控制栏整体显隐），非全屏不显示。
+  - **版本**：Android `versionCode` 15 / `versionName` 1.0.4；Windows 图形版与控制台版同步标为 v1.0.4（无功能改动，仅版本号与重新打包）；服务端与协议未改动（`syncwatch-server v0.4`，无需重新部署）。
+  - 产物：`一起看-android-v1.0.4.apk`（私用）/ `syncwatch-android-v1.0.4-release.apk`（公开）/ `一起看-windows-v1.0.4.zip`（带地址）/ `syncwatch-windows-gui-v1.0.4.zip`（公开）；旧包移入 `dist/archive/`
 
 ### 计划中
 

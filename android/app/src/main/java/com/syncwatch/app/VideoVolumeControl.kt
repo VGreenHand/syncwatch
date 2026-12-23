@@ -1,7 +1,7 @@
 package com.syncwatch.app
 
 /**
- * 「视频音量」的纯逻辑（v1.0.3，issue #11）。
+ * 「视频音量」的纯逻辑（v1.0.4，issue #11）。
  *
  * 视频音量直接作用在本机 ExoPlayer 上（player.volume，0.0–1.0），
  * 与语音通话音量（VoiceCallControl / VoiceClient.setRemoteGain）完全独立：
