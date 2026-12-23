@@ -21,6 +21,7 @@
     <string name="members">成员</string>
     <string name="fullscreen">全屏</string>
     <string name="speed">倍速</string>
+    <string name="action_export_diagnostics">导出诊断日志</string>
 
     <!-- v1.0.1 issue #6 / #7：语音开关 + 通话音量合并控件 -->
     <string name="voice_call_title">语音通话</string>
