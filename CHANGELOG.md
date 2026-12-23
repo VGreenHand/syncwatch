@@ -33,11 +33,12 @@
   - **压低音量重做**：改为「自适应环境底噪 + 双阈值」语音检测——开麦预热 0.6s，只有电平明显高于底噪并连续约 150ms 才压低；压低值约 30% 且最低保留 8%（绝不压成静音），安静 1s 恢复；压低态 1.5s 无采样自动恢复（修复 v1.0.1 一开麦就持续压低/像静音的问题）
   - **Android**：语音通话音量调节恢复并合并进控制条「滑杆」图标面板（平板/非全屏也可用，0–200%）；移除冗余 `usesCleartextTraffic`、release 仅 v2+v3 签名（减轻侧载误报，详见 `docs/12`）
   - 产物：`一起看-android-v1.0.2.apk`（私用）/ `syncwatch-android-v1.0.2-release.apk`（公开）/ `一起看-windows-v1.0.2.zip`（带地址）/ `syncwatch-windows-gui-v1.0.2.zip`（公开）；旧包移入 `dist/archive/`
-- `v1.0.3` 继续收敛 Android 安装误报（issue #8 补充审计）：
+- `v1.0.3` **Stable 稳定版** · 继续收敛 Android 安装误报（issue #8 补充审计）：
   - **Android**：v1.0.2 的正式包合并清单里仍带着 LiveKit SDK 合并进来的录屏前台服务 `ScreenCaptureService`（`foregroundServiceType=mediaProjection`）——此前只删了摄像头/录屏的 `uses-permission`，没删服务组件本身。本版在 `AndroidManifest.xml` 对 `<service>` 节点显式 `tools:node="remove"`，合并清单不再含该组件；权限列表不变，全仓无录屏调用，不影响语音/播放
   - **版本**：`versionCode` 14 / `versionName` 1.0.3；Windows 图形版与控制台版同步标为 v1.0.3（无功能改动，仅版本号与重新打包）
   - **说明**：`BulimiaTGen` 属腾讯对自签名/未知来源包的已知误报家族，源码侧高危特征已清尽（冗余明文属性、v1 签名、录屏服务组件），但实测 v1.0.3 **依然报毒**——已知为**华为、OPPO 系统**误报（其安全检测由腾讯、360 提供支持，厂商自身也在纵容）；纯代码手段已无法消除，误报申诉/上报没有实际意义，见 [docs/12](docs/12-Android安装误报排查与缓解.md)
   - 产物：`一起看-android-v1.0.3.apk`（私用）/ `syncwatch-android-v1.0.3-release.apk`（公开）/ `一起看-windows-v1.0.3.zip`（带地址）/ `syncwatch-windows-gui-v1.0.3.zip`（公开）；旧包移入 `dist/archive/`
+  - **稳定版标记（Stable）**：本版标记为功能冻结的稳定基线，适合只求稳定、不追新功能的用户；其后 `v1.0.4` 为 Android 体验增强版（诊断日志 / 视频音量 / 全屏时间），两者服务端与同步协议完全相同，可按需选择
 - `v1.0.4` Android 体验与排障增强（Issues #11–#13，整合外部 PR #13–#15）：
   - **本地诊断日志**：新增 `DiagnosticLog.kt`，事件按天写入应用私有目录并自动清理（7 天 / 2 MB）；入房密码记录为 `password=***`、语音 token 只记录长度、心跳按 30 秒汇总。首页「高级设置」与成员抽屉底部各新增「导出诊断日志」入口，经 FileProvider 调用系统分享面板导出合并后的 `.txt`；日志含服务器地址，仅在本机生成、由用户主动导出。
   - **音量弹层与视频音量**：控制条「滑杆」按钮打开的 `voicePanel` 新增「视频音量」0–100%（只改 `ExoPlayer.volume`，与通话音量 0–200% 独立持久化，可在同一弹层同时调节）；弹层打开期间显示全屏透明遮罩，拦截底层手势、播放键、进度条与自动隐藏，点击空白处仅收起弹层。成员抽屉中旧的「对方语音音量」滑杆已移除，语音音量统一收口到控制条弹层。
