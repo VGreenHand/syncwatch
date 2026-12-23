@@ -35,7 +35,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -126,8 +125,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private lateinit var drawerMembersList: LinearLayout
     private lateinit var drawerServerText: TextView
     private lateinit var btnExportLogDrawer: TextView
-    private lateinit var voiceGainLabel: TextView
-    private lateinit var voiceGainSeek: SeekBar
     private lateinit var btnCloseDrawer: ImageButton
     private lateinit var connectingOverlay: View
     private lateinit var connectingText: TextView
@@ -336,7 +333,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         etName.setText(cfg.getString("name", ""))
         etRoom.setText(cfg.getString("room", ""))
         val savedVoiceGain = cfg.getInt("voiceGainPct", VoiceCallControl.DEFAULT_PCT)
-        voiceGainSeek.progress = VoiceCallControl.clampPct(savedVoiceGain)
         applyVoiceGain(savedVoiceGain)
         // issue #11：视频音量跨进程记住；先回填滑杆，等 player 创建时再作用到 player.volume
         videoVolumePct = VideoVolumeControl.restorePct(
@@ -442,8 +438,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         drawerMembersList = findViewById(R.id.drawerMembersList)
         drawerServerText = findViewById(R.id.drawerServerText)
         btnExportLogDrawer = findViewById(R.id.btnExportLogDrawer)
-        voiceGainLabel = findViewById(R.id.voiceGainLabel)
-        voiceGainSeek = findViewById(R.id.voiceGainSeek)
         btnCloseDrawer = findViewById(R.id.btnCloseDrawer)
         connectingOverlay = findViewById(R.id.connectingOverlay)
         connectingText = findViewById(R.id.connectingText)
@@ -470,19 +464,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         drawerScrim.setOnClickListener { closeMembersDrawer() }
         btnCopyRoom.setOnClickListener { copyRoomCode() }
         roomCodeText.setOnClickListener { copyRoomCode() }
-        // 保留成员抽屉中的旧版音量滑杆（v0.6.1 既有入口）：与控制条弹层读写同一份状态。
-        voiceGainSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) applyVoiceGain(progress)
-            }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                // 拖动结束才落盘：以前每动 1% 都写一次 SharedPreferences，拖到底会写上百次。
-                persistVoiceGain()
-            }
-        })
+        // 语音音量统一收口到播放控制条的音量弹层（与视频音量同一面板），抽屉不再保留旧滑杆。
     }
 
     private fun bindBackNavigation() {
@@ -1104,9 +1086,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private fun applyVoiceGain(progress: Int) {
         voiceGainPct = VoiceCallControl.clampPct(progress)
         if (voiceGainPct > 0) lastVoiceGainPct = voiceGainPct
-        // 抽屉里的滑杆与控制条里的合并控件读写同一份状态，两边一起刷新
-        voiceGainLabel.text = "对方语音音量 $voiceGainPct%"
-        voiceGainSeek.progress = voiceGainPct
         voiceClient?.setRemoteGain(voiceGainPct)
         syncVoicePanelUi()
     }
@@ -1137,8 +1116,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         if (nextPct != voiceGainPct) {
             voiceGainPct = nextPct
             if (nextPct > 0) lastVoiceGainPct = nextPct
-            voiceGainLabel.text = "对方语音音量 $voiceGainPct%"
-            voiceGainSeek.progress = voiceGainPct
             voiceClient?.setRemoteGain(voiceGainPct)
             persistVoiceGain()
         }
@@ -1200,10 +1177,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         playerControl.setVoiceVisible(voiceEnabled)
         playerControl.setMicOn(micOn)
         playerControl.setRemoteMuted(voiceMuted)
-        // 没有语音时抽屉旧滑杆也不该出现，否则调了也没有任何效果。
-        val gainVisibility = if (voiceEnabled) View.VISIBLE else View.GONE
-        voiceGainLabel.visibility = gainVisibility
-        voiceGainSeek.visibility = gainVisibility
         syncVoicePanelUi()
     }
 
