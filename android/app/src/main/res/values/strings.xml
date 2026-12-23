@@ -29,4 +29,8 @@
     <string name="voice_volume_label">通话音量</string>
     <string name="voice_volume_default">通话音量 100%</string>
     <string name="voice_panel_open">语音通话音量与开关</string>
+
+    <!-- issue #11：音量弹层里的「视频音量」（ExoPlayer.volume 0–100%） -->
+    <string name="video_volume_label">视频音量</string>
+    <string name="video_volume_default">视频音量 100%</string>
 </resources>

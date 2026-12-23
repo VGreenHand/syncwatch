@@ -123,8 +123,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private lateinit var drawerSubtitle: TextView
     private lateinit var drawerMembersList: LinearLayout
     private lateinit var drawerServerText: TextView
-    private lateinit var voiceGainLabel: TextView
-    private lateinit var voiceGainSeek: SeekBar
     private lateinit var btnCloseDrawer: ImageButton
     private lateinit var connectingOverlay: View
     private lateinit var connectingText: TextView
@@ -152,6 +150,8 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private var voiceGainPct = VoiceCallControl.DEFAULT_PCT
     // issue #6 / #7：语音通话关掉再打开时恢复到这个音量（记忆值 <= 0 时回默认 100%）
     private var lastVoiceGainPct = VoiceCallControl.DEFAULT_PCT
+    // issue #11：视频音量（ExoPlayer.volume 0–100%），与语音开关/通话音量完全独立
+    private var videoVolumePct = VideoVolumeControl.DEFAULT_PCT
 
     private var fileUri: Uri? = null
     private var fileName = ""
@@ -324,8 +324,12 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         etName.setText(cfg.getString("name", ""))
         etRoom.setText(cfg.getString("room", ""))
         val savedVoiceGain = cfg.getInt("voiceGainPct", VoiceCallControl.DEFAULT_PCT)
-        voiceGainSeek.progress = VoiceCallControl.clampPct(savedVoiceGain)
         applyVoiceGain(savedVoiceGain)
+        // issue #11：视频音量跨进程记住；先回填滑杆，等 player 创建时再作用到 player.volume
+        videoVolumePct = VideoVolumeControl.restorePct(
+            cfg.getInt("videoVolumePct", VideoVolumeControl.DEFAULT_PCT)
+        )
+        playerControl.setVideoVolume(videoVolumePct)
 
         gestureController = PlayerGestureController(this, gestureLayer, this)
         playerControl.listener = this
@@ -423,8 +427,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         drawerSubtitle = findViewById(R.id.drawerSubtitle)
         drawerMembersList = findViewById(R.id.drawerMembersList)
         drawerServerText = findViewById(R.id.drawerServerText)
-        voiceGainLabel = findViewById(R.id.voiceGainLabel)
-        voiceGainSeek = findViewById(R.id.voiceGainSeek)
         btnCloseDrawer = findViewById(R.id.btnCloseDrawer)
         connectingOverlay = findViewById(R.id.connectingOverlay)
         connectingText = findViewById(R.id.connectingText)
@@ -449,18 +451,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         drawerScrim.setOnClickListener { closeMembersDrawer() }
         btnCopyRoom.setOnClickListener { copyRoomCode() }
         roomCodeText.setOnClickListener { copyRoomCode() }
-        voiceGainSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) applyVoiceGain(progress)
-            }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                // 拖动结束才落盘：以前每动 1% 都写一次 SharedPreferences，拖到底会写上百次。
-                persistVoiceGain()
-            }
-        })
     }
 
     private fun bindBackNavigation() {
@@ -776,6 +766,8 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         player = ExoPlayer.Builder(this).build()
         playerInitialized = true
         playerView.player = player
+        // issue #11：新建/重建 ExoPlayer 时把持久化的视频音量作用上去
+        player.volume = VideoVolumeControl.gain(videoVolumePct)
         player.setMediaItem(MediaItem.fromUri(uri))
         player.playWhenReady = false
         player.addListener(playerListener)
@@ -1053,9 +1045,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private fun applyVoiceGain(progress: Int) {
         voiceGainPct = VoiceCallControl.clampPct(progress)
         if (voiceGainPct > 0) lastVoiceGainPct = voiceGainPct
-        // 抽屉里的滑杆与控制条里的合并控件读写同一份状态，两边一起刷新
-        voiceGainLabel.text = "对方语音音量 $voiceGainPct%"
-        voiceGainSeek.progress = voiceGainPct
         voiceClient?.setRemoteGain(voiceGainPct)
         syncVoicePanelUi()
     }
@@ -1086,8 +1075,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         if (nextPct != voiceGainPct) {
             voiceGainPct = nextPct
             if (nextPct > 0) lastVoiceGainPct = nextPct
-            voiceGainLabel.text = "对方语音音量 $voiceGainPct%"
-            voiceGainSeek.progress = voiceGainPct
             voiceClient?.setRemoteGain(voiceGainPct)
             persistVoiceGain()
         }
@@ -1149,10 +1136,6 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         playerControl.setVoiceVisible(voiceEnabled)
         playerControl.setMicOn(micOn)
         playerControl.setRemoteMuted(voiceMuted)
-        // 没有语音时滑杆不该出现，否则调了也没有任何效果。
-        val gainVisibility = if (voiceEnabled) View.VISIBLE else View.GONE
-        voiceGainLabel.visibility = gainVisibility
-        voiceGainSeek.visibility = gainVisibility
         syncVoicePanelUi()
     }
 
@@ -1321,6 +1304,15 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
             voiceClient?.setRemoteAudioMuted(false)
         }
         syncVoicePanelUi()
+    }
+
+    /** issue #11：视频音量 0–100%，只动 ExoPlayer.volume，不动语音增益与系统媒体音量。 */
+    override fun onVideoVolumeChanged(pct: Int) {
+        videoVolumePct = VideoVolumeControl.clampPct(pct)
+        if (playerInitialized) {
+            player.volume = VideoVolumeControl.gain(videoVolumePct)
+        }
+        cfg.edit().putInt("videoVolumePct", videoVolumePct).apply()
     }
 
     override fun onToggleVoiceMute() {
