@@ -28,36 +28,6 @@ export namespace main {
 	        this.closeToTray = source["closeToTray"];
 	    }
 	}
-	export class MemberInfo {
-	    name: string;
-	    state: string;
-	    file?: string;
-	    duration?: number;
-	    size?: number;
-	    fileHash?: string;
-	    fileMatch?: string;
-	    isHost?: boolean;
-	    online: boolean;
-	    videoEpoch?: number;
-
-	    static createFrom(source: any = {}) {
-	        return new MemberInfo(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.name = source["name"];
-	        this.state = source["state"];
-	        this.file = source["file"];
-	        this.duration = source["duration"];
-	        this.size = source["size"];
-	        this.fileHash = source["fileHash"];
-	        this.fileMatch = source["fileMatch"];
-	        this.isHost = source["isHost"];
-	        this.online = source["online"];
-	        this.videoEpoch = source["videoEpoch"];
-	    }
-	}
 
 }
 

@@ -40,9 +40,9 @@ export function SetAlwaysOnTop(arg1:boolean):Promise<boolean>;
 
 export function SetRate(arg1:number):Promise<void>;
 
-export function SetVideoRect(arg1:number,arg2:number,arg3:number,arg4:number,arg5:number,arg6:number):Promise<void>;
-
 export function SetVerifyMode(arg1:string):Promise<void>;
+
+export function SetVideoRect(arg1:number,arg2:number,arg3:number,arg4:number,arg5:number,arg6:number):Promise<void>;
 
 export function SetVolume(arg1:number):Promise<void>;
 

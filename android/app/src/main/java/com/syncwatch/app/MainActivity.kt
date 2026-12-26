@@ -187,6 +187,8 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private var pickingVideoInRoom = false
     // 本次房内选片发出的是 switchVideo（true）还是 fileInfo（false）：用户选片时按决策规则定下。
     private var pendingSwitchVideo = false
+    // 本次房内选片尚未完成首次上报（不论 switchVideo 还是 align fileInfo，哈希/READY 就绪后都走 sendInRoomSwitchReport）。
+    private var awaitingInRoomReport = false
     // 已把最近一次上报（switchVideo / fileInfo）连同时长发给服务端；false 且 hash 已就绪时由 READY 补报。
     private var switchInfoSent = false
     // 房内换片时 setMediaItem 之后的 seek→0 / buffering 回调不算用户本地 seek / 暂停（不回发 seek/pause）。
@@ -291,7 +293,9 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         fileHash = ""
         hashPendingForUri = pendingUri
         pendingSwitchVideo = initiateSwitch
+        awaitingInRoomReport = true
         switchInfoSent = false
+        sentFileInfoKeys.clear()
         fileUri = pendingUri
         fileName = meta.first
         fileSize = meta.second
@@ -723,6 +727,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         fileInfoAwaitingHash = false
         // Issue #16：进房前清掉上一次会话（房内换片）残留的决策/上报状态。
         pendingSwitchVideo = false
+        awaitingInRoomReport = false
         switchInfoSent = false
         pendingInRoomSwitch = false
         sentFileInfoKeys.clear()
@@ -810,7 +815,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
             }
             // Issue #16：房内换片选完新片 → 哈希就绪即按决策发 switchVideo / fileInfo
             // （此时 duration 可能还是 0：switchVideo 仍会发，READY 后再补 fileInfo 更新 refDuration）。
-            if (pendingSwitchVideo || (switchInfoSent && !fileInfoSent)) {
+            if (awaitingInRoomReport || pendingSwitchVideo || (switchInfoSent && !fileInfoSent)) {
                 sendInRoomSwitchReport()
                 return@launch
             }
@@ -861,6 +866,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         val safeDuration = if (durationReady) duration else 0.0
         if (!switchInfoSent) {
             switchInfoSent = true
+            awaitingInRoomReport = false
             if (pendingSwitchVideo) {
                 pendingSwitchVideo = false
                 e.sendSwitchVideo(fileName, safeDuration, fileSize, fileHash)
@@ -871,7 +877,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
                 )
                 showNotice(getString(R.string.notice_video_switched_in_room, fileName.ifBlank { "新视频" }))
             } else {
-                fileInfoSent = true
+                if (durationReady) fileInfoSent = true
                 e.sendFileInfo(fileName, safeDuration, fileSize, fileHash)
                 sentFileInfoKeys.add(fileInfoKey(fileName, fileSize, fileHash))
                 diagnostics.event(
@@ -1145,7 +1151,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
                 if (player.duration > 0) {
                     // Issue #16：房内换片 READY 后按决策发 switchVideo / fileInfo（哈希未就绪则等哈希回调），
                     // 或在 duration=0 发出 switchVideo 后补发 fileInfo 更新 refDuration。
-                    if (switchInfoSent || pendingSwitchVideo) {
+                    if (awaitingInRoomReport || switchInfoSent || pendingSwitchVideo) {
                         sendInRoomSwitchReport()
                     } else {
                         // Issue #18：携带 size / fileHash 上报；哈希仍在算时先挂起，就绪后补发。
@@ -2542,6 +2548,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         // Issue #16：离房时把房内换片的临时状态一并清掉。
         pickingVideoInRoom = false
         pendingSwitchVideo = false
+        awaitingInRoomReport = false
         switchInfoSent = false
         pendingInRoomSwitch = false
         lockOverlay.visibility = View.GONE
