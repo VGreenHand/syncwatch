@@ -14,11 +14,11 @@
 |---|---|
 | 最后更新 | 2026-12-26 |
 | 工作线 | v1.0.4 跟进上游 + Issue #16/#17/#18 实现（上游已发布 `v1.0.4`，合并 PR #13 诊断日志 / PR #14 音量弹层防误触与视频音量 / PR #15 全屏系统时间，关闭 Issue #11/#12；fork 侧 `feat/room-video-sync` 实现房内换片、自定义房间名与片源哈希拦截；内部账本在 `main`，功能施工用短分支）〔流水 12.46、12.53、12.55–12.58〕 |
-| 分支 / 基线 | 开发基线 `main`（`260b2de` 合并上游 `83b7f58` / `v1.0.4`，`main` 先 fast-forward 至 `fork/main` `e10b6bc`；保留 fork 特有的 `AGENTS.md`/`.agents/`/`PROGRESS.md`、`warnIfLoopbackServer()` 与 `debug` `x86_64` ABI；含本条 12.59 已推送至 `fork/main`）；功能分支 `feat/room-video-sync`（基于 `origin/main` `83b7f58`，`dfd47f1` 自定义房间名 / `07d5377` 片源哈希拦截 / `570fa46` 房内换片，已推送至 `fork/feat/room-video-sync`，尚未向 `origin` 提 PR）；`fork` 历史分支：`feat/android-diagnostic-log`（PR #13 已并入 `v1.0.4`）、`feat/android-volume-panel`（PR #14 已并入）、`feat/android-fullscreen-clock`（PR #15 已并入）、`feat/android-voice`（`06823fa`）、`feat/android-autoalign-pc-a`（`8949262`）〔流水 12.32–12.59〕 |
-| 状态 | 上游已合并 PR #1、PR #2、PR #3、PR #13、PR #14、PR #15 并发布 `v1.0`–`v1.0.4`（`83b7f58`）；T1、T2、T3、T3.1、语音音量平衡、T5 ✅；诊断日志 🔶 待验收（已随上游 `v1.0.4` 合并 PR #13，真机导出仍待验）；Issue #16/#17/#18 🔶 待验收（`feat/room-video-sync` 全量本地测试通过并已推 `fork`，未真机联机、未向 `origin` 提 PR）；T4 🚧：缺两台 Android 真机对测、延迟采样、5% 丢包、Wi-Fi→蜂窝切换与 30 分钟 soak〔流水 12.46–12.59〕 |
-| 当前占用 | 2026-12-26 本机已完成同步上游 `v1.0.4`、Issue #16/#17/#18 实现并将 `main` 与 `feat/room-video-sync` 推送至 `fork`；工作区干净，可随时换机接力或向 `origin` 提 PR〔流水 12.58–12.59〕 |
-| 最近刷新 | 流水 12.59（2026-12-26） |
-| 下一步 | 在物理真机与 Windows GUI 打包环境端到端联机验证 Issue #16/#17/#18（中文房间名公网 LiveKit 语音、大视频真机 SAF 哈希耗时与换片不断麦、Windows GUI `wails build` 与 mpv `loadfile`）；确认验收后向 `origin` 提交 `feat/room-video-sync` PR（关联 Closes #16/#17/#18）；补诊断日志真机两处导出与双机转发；T4 仍需两台 arm64 真机做延迟 / 丢包 / 切换 / 30 分钟 soak〔流水 12.48–12.59〕 |
+| 分支 / 基线 | 开发基线 `main`（`260b2de` 合并上游 `83b7f58` / `v1.0.4`，`main` 先 fast-forward 至 `fork/main` `e10b6bc`；保留 fork 特有的 `AGENTS.md`/`.agents/`/`PROGRESS.md`、`warnIfLoopbackServer()` 与 `debug` `x86_64` ABI；含本条 12.60 已推送至 `fork/main`）；功能分支 `feat/room-video-sync`（基于 `origin/main` `83b7f58`，`dfd47f1` 自定义房间名 / `07d5377` 片源哈希拦截 / `570fa46` 房内换片 / `d85dc36` 自测修复与 Wails 绑定同步，已推送至 `fork/feat/room-video-sync`，已打标签并发布 Pre-release `v1.0.5-rc.1`，待真机验收后向 `origin` 提 PR）；`fork` 历史分支：`feat/android-diagnostic-log`（PR #13 已并入 `v1.0.4`）、`feat/android-volume-panel`（PR #14 已并入）、`feat/android-fullscreen-clock`（PR #15 已并入）、`feat/android-voice`（`06823fa`）、`feat/android-autoalign-pc-a`（`8949262`）〔流水 12.32–12.60〕 |
+| 状态 | 上游已合并 PR #1、PR #2、PR #3、PR #13、PR #14、PR #15 并发布 `v1.0`–`v1.0.4`（`83b7f58`）；T1、T2、T3、T3.1、语音音量平衡、T5 ✅；诊断日志 🔶 待验收（已随上游 `v1.0.4` 合并 PR #13，真机导出仍待验）；Issue #16/#17/#18 🔶 待验收（`feat/room-video-sync` `d85dc36` 已完成本地真服/mpv/wails/Android 15 模拟器四项实跑自测并发布 `fork` Pre-release `v1.0.5-rc.1`，等待维护者真机测试后向 `origin` 提 PR）；T4 🚧：缺两台 Android 真机对测、延迟采样、5% 丢包、Wi-Fi→蜂窝切换与 30 分钟 soak〔流水 12.46–12.60〕 |
+| 当前占用 | 2026-12-26 已推送 `feat/room-video-sync`（`d85dc36`）与 tag `v1.0.5-rc.1` 至 `fork`，GitHub Actions 建包与 6 产物 Pre-release 已就绪；等待真机测试后向 `origin` 提交 PR〔流水 12.60〕 |
+| 最近刷新 | 流水 12.60（2026-12-26） |
+| 下一步 | 使用 `fork` Pre-release `v1.0.5-rc.1` 在真实公网服务端 + Android 真机 + Windows 图形端做真机验收（重点：中文房间名公网 LiveKit 语音通话、真机通语音时 SAF 换片不断麦、大文件哈希与双端拦截）；验收通过后向 `origin` 提交 `feat/room-video-sync` PR（关联 Closes #16/#17/#18）；补诊断日志真机两处导出与 T4 双机真机 soak〔流水 12.48–12.60〕 |
 | 开放决策 | 见 §9 待定表（TLS、SDK 版本、流量阈值、机型清单等；语音音量方案已定并验收；LiveKit 服务端版本与网络已定）〔流水 12.47、12.52〕 |
 | 已验证 | 服务器已部署 `syncwatch-livekit`（`v1.13.11`，三端口监听，公网 HTTP 200，`node_ip` 生效）；T1 音频验收与停服演练、T2 token 签名/TTL/权限矩阵、T3 单机真机（`nubia NX799J` / Android 16）语音入房与后台本地暂停通过；T4 手动联调（手机 + 电脑测试页）双向语音、拔插耳机 3 次、飞行模式恢复、切出切回通过〔流水 12.18–12.27〕；上游已合并 PR #1（`1c180dc`）、PR #2（`b0b299b`）与 PR #3（`dc5272a` / `06cac57`，`v0.6.2`，`versionCode 10`）〔流水 12.46、12.53〕；2026-12-09 语音音量平衡真机验收：红魔 NX799J（Android 16 / arm64-v8a）+ MuMu V2284A（Android 15 / x86_64）联机，房间 8NPXNK，语音/视频音量隔离与全屏成员抽屉滑杆 UI/静音/持久化两项通过；证据 `private/logs/2026-12-09-mumu-V2284A-voice-volume.log` 与 `private/logs/2026-12-09-redmagic-NX799J-voice-volume.log`〔流水 12.52〕；2026-12-22 合并上游 `95c92c5` 后 Android 单测与 `gui/frontend` 12/12 通过〔流水 12.56〕；2026-12-23 三条 PR 分支均 `BUILD SUCCESSFUL`（单测 10/10、14/14、10/10）〔流水 12.57〕；2026-12-26 合并上游 `83b7f58`（`v1.0.4`）后 `260b2de` 上 `server`/`windows`/`gui` `go test ./...`、`gui/frontend` `node --test` 12/12、`android` `assembleDebug testDebugUnitTest` 均退出码 0〔流水 12.58〕；2026-12-26 `feat/room-video-sync`（`570fa46`）全量验证：`server`/`windows`/`gui` `go vet ./...` + `go test -count=1 -v ./...` 退出码 0，`tools/sim` `go vet`/`go build` 退出码 0，`gui/frontend` `npm run build` 与 `node --test tests/*.test.mjs` 33/33 PASS，`android` `assembleDebug testDebugUnitTest lintDebug` `BUILD SUCCESSFUL`（40/40 单测 PASS，`lintDebug` 0 error / 133 warning），Debug APK `32,472,767 B` / SHA256 `CDB2A5F9A8B5A6D98336FCF7F5F47B53F6A2F7351D6797EB48048C06630521FB`〔流水 12.58〕 |
 | 未验证 | 两台 Android 真机对测、T4 3 轮延迟样本及 p50/p95、5% 丢包、Wi-Fi→蜂窝切换、30 分钟 soak、音频码率/成本阈值、LiveKit clock skew/jitter、UDP 7882 实际路径；停服窗口内未用客户端实测播放同步；分屏检测会退出房间（维护者已接受并搁置）；Windows 控制台/GUI 未实际入房；签发失败路径未强制触发；本机缺 `android/keystore.properties` 与 `android/keystore/`，release 签名包未构建；诊断日志真机两处导出与双机转发、7 天/2 MB 清理上限；「复位/跟随」按钮与切出位置提示只在模拟器 + 脚本第二端验证；语音音量滑杆已在 2026-12-09 联机验收，蓝牙/耳机路由未单独复测；外放开麦回声、耳机拔插与鸿蒙路由；Issue #16/#17/#18 未在物理真机与 Windows GUI 实际打包运行环境端到端联机实测（含中文房间名公网 LiveKit 语音通话、大视频文件真机 SAF 哈希耗时与换片不断麦实测、Windows GUI `wails build` 发行包与 mpv 真实 `loadfile` 播放验证）；`feat/room-video-sync` 尚未向 `origin` 提交 PR〔流水 12.35–12.59〕 |
@@ -687,3 +687,23 @@ docker compose version # 服务器上需要
   - `git push fork main` → 随本次收尾提交将 `main`（含 `260b2de` 合并上游 `v1.0.4`、`2ca17c5` 流水 12.58 与本条 12.59）推送至 `fork/main`。
 - 未验证 / 待办：仍未向 `origin`（`yangnicejin/syncwatch`）提交 PR；Issue #16/#17/#18 物理真机与 Windows GUI 实机联机验收仍待执行。
 - 轮转：任务级收尾不轮转（主账本现 31 节 ≤ 40 节）。
+
+### 12.60 — 2026-12-26 四项实跑自测、修复 `d85dc36` 与 `fork` 远端建包 Release `v1.0.5-rc.1`
+
+- 类型：自测 / 修复 / 发包交接
+- 状态：流程刷新（Issue #16/#17/#18 保持 `🔶 待验收`，等待物理真机实测通过后向 `origin` 提 PR）
+- 实跑自测与修复（`feat/room-video-sync` `d85dc36`）：
+  - 真服 E2E（live `syncwatch-server.exe` `:18765`）：58/58 PASS（#17/#18/#16 与房主移交）。
+  - Windows GUI 实编：`wails build -platform windows/amd64` 退出码 0（`gui.exe` 13,166,080 B），同步 Wails 生成的 3 处绑定文件（`App.d.ts`、`App.js`、`models.ts`），复测 `go test` / `npm run build` / `node --test` 33/33 全过。
+  - Windows CLI + 真实 `mpv.exe` v0.42.0：真实 IPC `loadfile` 换片、非房主拒绝 `mode`、房主切模式与服务端禁播拦截均通过。
+  - Android 15 模拟器（`SM-A5260`）+ 1.59 GB 真实电影 `visionquest-e08.mp4`：SAF Quick Hash 耗时 ~18–22 ms，与宿主机标准算法逐字节一致（`66f0c3800dabaab8fc24bd29a886789342e3c32f9c6c54dadd91e35e5075aa2a`）；4 次 SAF 选片器 `onStop` 均跳过后台挂起，WS 0 断线；发现并修复「新视频世代重选同名旧视频被 `sentFileInfoKeys` 去重跳过上报」bug（`MainActivity.kt` 新增 `awaitingInRoomReport` 并清空 `sentFileInfoKeys`，提交 `d85dc36`，复测 `assembleDebug testDebugUnitTest lintDebug` 40/40 PASS / 0 error）。
+- 远端推送与建包 Release（`VGreenHand/syncwatch`）：
+  - 推送 `feat/room-video-sync`（`d85dc36`）与标签 `v1.0.5-rc.1` 至 `fork`，触发 GitHub Actions `build.yml`（Run `#51948052175`）全部 5 个 job 成功。
+  - 已发布 Pre-release：`https://github.com/VGreenHand/syncwatch/releases/tag/v1.0.5-rc.1`（标题 `v1.0.5-rc.1 · Issue #16/#17/#18 真机测试版`），包含 6 个产物：
+    - `syncwatch-android-v1.0.5-rc.1-debug.apk`（32,256,877 B，CI 构建，SHA256 `d8fda47a…80e5`）
+    - `syncwatch-windows-gui-v1.0.5-rc.1.zip`（54,986,005 B，Windows 图形版便携包不含 `server.txt`，SHA256 `cb36900d…3259`）
+    - `syncwatch-windows-portable.zip`（54,083,486 B，CI 构建 Windows CLI 免安装包）
+    - `syncwatch-win.exe`（5,175,808 B，CI 构建 Windows CLI 单文件）
+    - `syncwatch-server-linux-amd64`（5,296,280 B，CI 构建）与 `syncwatch-server-linux-arm64`（5,111,960 B，CI 构建）
+- 未验证：真实公网服务端 + `LIVEKIT_*` 语音下的中文房间名通话、真机通语音时 SAF 换片不断麦听感、Windows GUI 真机走查；尚未向 `origin` 提 PR。
+- 轮转：任务级收尾不轮转（主账本现 32 节 ≤ 40 节）。
