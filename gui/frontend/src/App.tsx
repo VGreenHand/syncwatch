@@ -40,6 +40,9 @@ import { requestMicPermission } from './voice'
 import { VoiceCallControl } from './VoiceCallControl'
 import { IDLE_HIDE_MS, canAutoHide, shouldHideControls, shouldHideCursor } from './idle-ui'
 import type { IdleContext } from './idle-ui'
+import {
+  MAX_ROOM_CODE_LEN, filterRoomCodeChars, normalizeRoomCode, roomCodeLength, validateRoomCode,
+} from './room-code'
 
 type Page = 'home' | 'create' | 'join' | 'player'
 type Panel = null | 'members' | 'settings' | 'logs'
@@ -105,6 +108,8 @@ export default function App() {
   const [name, setName] = useState('')
   const [video, setVideo] = useState<Video | null>(null)
   const [roomInput, setRoomInput] = useState('')
+  // issue #17：创建页的可选「自定义房间名」（留空 = 服务器随机生成 6 位码）
+  const [customRoom, setCustomRoom] = useState('')
   const [password, setPassword] = useState('')
 
   const [room, setRoom] = useState('')
@@ -149,6 +154,9 @@ export default function App() {
   const seekTimer = useRef<number>(0)
   // 本次点的是"加入"还是"创建"，用来判断 hello.created 是否意味着进错房间
   const joinAttempt = useRef('')
+  // issue #17：IME 合成状态（composing=正在拼音；justEnded=合成刚结束、等吞掉紧随的 input）
+  const roomIme = useRef({ composing: false, justEnded: false })
+  const customRoomIme = useRef({ composing: false, justEnded: false })
 
   const toast = useCallback((text: string, kind: Notice['kind'] = 'info') => {
     const id = ++noticeId.current
@@ -446,9 +454,9 @@ export default function App() {
         await SaveConfig({ name: nm, lastVideo: d.video } as any)
         if (d.room === 'new') {
           joinAttempt.current = ''
-          await CreateRoom(nm, '')
+          await CreateRoom('', nm, '')
         } else if (d.room) {
-          joinAttempt.current = d.room
+          joinAttempt.current = normalizeRoomCode(d.room)
           setRoomInput(d.room)
           await JoinRoom(d.room, nm, '')
         }
@@ -496,11 +504,14 @@ export default function App() {
         }
         const asked = joinAttempt.current
         joinAttempt.current = ''
-        if (asked && (d?.created || String(asked).toUpperCase() !== code)) {
-          // 填了房间码，服务器却新建了房间 —— 说明这个码在**这台服务器**上不存在。
-          // 房间码打错、房间已过期、或者两个人连的根本不是同一台服务器，都会走到这里。
-          // 这种时候界面必须挡住用户，否则两边都显示"已连接"，却谁也看不到谁。
+        // issue #17：服务端现在对 join 不存在的房间会直接回 joinError（不会静默新建），
+        // 所以 d.created 只可能是「按你的要求新建的」。这里保留 joinAttempt 的兜底：
+        // 万一对面的服务器是旧版依然自动新建，界面仍要挡住用户，别让他以为进对了房间。
+        if (asked && (d?.created || normalizeRoomCode(asked) !== normalizeRoomCode(code))) {
           setJoinWarn({ room: code, server })
+        } else if (d?.hint) {
+          // Go 侧提示（例如旧版服务器下「创建」撞到同名房间被静默加入）
+          toast(String(d.hint), 'warn')
         } else if (d?.created) {
           toast(`已创建房间 ${code}，把房间码发给朋友`)
         } else {
@@ -522,8 +533,10 @@ export default function App() {
       }),
       EventsOn('room:notice', (t: string) => toast(String(t))),
       EventsOn('room:error', (e: string) => {
+        // 表单页尚未切到播放页：错误要显示在表单的错误框里（joinError 也走这里）。
+        joinAttempt.current = ''
         setBusy(false)
-        setError(String(e))
+        setError(String(e || '加入房间失败，请稍后重试'))
         setConn('disconnected')
       }),
       EventsOn('room:reconnecting', () => setConn('reconnecting')),
@@ -634,6 +647,12 @@ export default function App() {
     setError('')
     if (!video) { setError('请先选择一部本地视频'); return }
     if (!name.trim()) { setError('请填写昵称'); return }
+    // issue #17：自定义房间名选填；填了就必须合法（与服务端同一套规则，本地先拦一道）
+    const custom = normalizeRoomCode(customRoom)
+    if (custom) {
+      const msg = validateRoomCode(custom)
+      if (msg) { setError(msg); return }
+    }
     if (isLoopback(server)) {
       // 不阻断，但要让人知道：朋友连不上这台机器
       toast('服务器填的是本机回环地址，只有这台电脑能连', 'warn')
@@ -642,7 +661,7 @@ export default function App() {
     joinAttempt.current = ''
     try {
       await SaveConfig({ server, name, lastVideo: video.path } as any)
-      await CreateRoom(name.trim(), password)
+      await CreateRoom(custom, name.trim(), password)
     } catch (e: any) {
       setBusy(false)
       setError(String(e))
@@ -651,21 +670,59 @@ export default function App() {
 
   const doJoin = async () => {
     setError('')
-    if (!roomInput.trim()) { setError('请填写房间码'); return }
+    const code = normalizeRoomCode(roomInput)
+    if (!code) { setError('请填写房间名'); return }
+    const msg = validateRoomCode(code)
+    if (msg) { setError(msg); return }
     if (!video) { setError('请先选择一部本地视频'); return }
     if (!name.trim()) { setError('请填写昵称'); return }
     if (isLoopback(server)) {
       toast('服务器填的是本机回环地址，朋友连不上这台电脑', 'warn')
     }
     setBusy(true)
-    joinAttempt.current = roomInput.trim().toUpperCase()
+    joinAttempt.current = code
     try {
       await SaveConfig({ server, name, lastVideo: video.path } as any)
-      await JoinRoom(roomInput.trim(), name.trim(), password)
+      await JoinRoom(code, name.trim(), password)
     } catch (e: any) {
       setBusy(false)
       setError(String(e))
     }
+  }
+
+  // issue #17：房间名输入框的通用处理 ——
+  // IME 合成期间（中文拼音还没上屏）原样保存原始文本并只做长度截断，绝不改写大小写/去字符，
+  // 否则合成会被打断、永远打不出汉字；合成结束后再过滤非法字符。
+  // 注意：React 的 onCompositionEnd 在末尾的 input 事件之前触发，用 justEnded 标记
+  // 吞掉紧随其后的那一次 input，避免对已合成的值重复过滤（那一下同样可能打断输入法）。
+  const onRoomCodeChange = (
+    raw: string,
+    st: { composing: boolean; justEnded: boolean },
+    set: (v: string) => void,
+  ) => {
+    if (st.composing) {
+      set(Array.from(raw).slice(0, MAX_ROOM_CODE_LEN + 2).join(''))
+      return
+    }
+    if (st.justEnded) {
+      st.justEnded = false
+      return
+    }
+    // 纯 ASCII 路径也顺手规范成大写（汉字不受影响），输入框显示的永远是大写。
+    set(filterRoomCodeChars(normalizeRoomCode(raw)))
+  }
+  const onRoomCodeCompositionStart = (st: { composing: boolean; justEnded: boolean }) => {
+    st.composing = true
+    st.justEnded = false
+  }
+  const onRoomCodeCompositionEnd = (
+    raw: string,
+    st: { composing: boolean; justEnded: boolean },
+    set: (v: string) => void,
+  ) => {
+    st.composing = false
+    st.justEnded = true
+    set(filterRoomCodeChars(normalizeRoomCode(raw)))
   }
 
   const toggle = async () => {
@@ -955,6 +1012,10 @@ export default function App() {
 
   if (page === 'create' || page === 'join') {
     const isJoin = page === 'join'
+    // issue #17：输入框里的「规范化后房间名」与它的校验结果（两者规则与服务端一致）
+    const roomValue = normalizeRoomCode(isJoin ? roomInput : customRoom)
+    const roomLen = roomCodeLength(roomValue)
+    const roomHint = roomValue ? validateRoomCode(roomValue) : null
     return (
       <div className="app">
         <TopBar onSettings={() => setPanel('settings')} onLogs={openLogs} />
@@ -964,16 +1025,45 @@ export default function App() {
           </button>
           <h2>{isJoin ? '加入房间' : '创建房间'}</h2>
 
-          {isJoin && (
+          {isJoin ? (
             <label className="field">
-              <span className="label">房间码 <em>*</em></span>
+              <span className="label">
+                房间名 <em>*</em>
+                <span className="dim room-count">{roomLen}/{MAX_ROOM_CODE_LEN}</span>
+              </span>
               <input
-                className="input code-input"
+                className={`input code-input ${roomHint ? 'input-warn' : ''}`}
                 value={roomInput}
-                placeholder="例如 6ZJ46H"
-                onChange={(e) => setRoomInput(e.target.value.toUpperCase().replace(/\s/g, ''))}
-                maxLength={8}
+                placeholder="输入朋友的房间名"
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => onRoomCodeChange(e.target.value, roomIme.current, setRoomInput)}
+                onCompositionStart={() => onRoomCodeCompositionStart(roomIme.current)}
+                onCompositionEnd={(e) => onRoomCodeCompositionEnd(e.currentTarget.value, roomIme.current, setRoomInput)}
               />
+              <span className={`room-hint ${roomHint ? 'room-hint-error' : ''}`}>
+                {roomHint || '中文、英文或数字，最多 6 个字符；英文不区分大小写'}
+              </span>
+            </label>
+          ) : (
+            <label className="field">
+              <span className="label">
+                自定义房间名（选填，留空自动生成）
+                <span className="dim room-count">{roomLen}/{MAX_ROOM_CODE_LEN}</span>
+              </span>
+              <input
+                className={`input code-input ${roomHint ? 'input-warn' : ''}`}
+                value={customRoom}
+                placeholder="留空则自动生成房间码"
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => onRoomCodeChange(e.target.value, customRoomIme.current, setCustomRoom)}
+                onCompositionStart={() => onRoomCodeCompositionStart(customRoomIme.current)}
+                onCompositionEnd={(e) => onRoomCodeCompositionEnd(e.currentTarget.value, customRoomIme.current, setCustomRoom)}
+              />
+              <span className={`room-hint ${roomHint ? 'room-hint-error' : ''}`}>
+                {roomHint || '中文、英文或数字，最多 6 个字符；留空则由服务器随机生成 6 位房间码'}
+              </span>
             </label>
           )}
 
@@ -1008,7 +1098,19 @@ export default function App() {
               onChange={(e) => setPassword(e.target.value)} maxLength={16} />
           </label>
 
-          {error && <div className="error-box"><IconAlert size={16} />{error}</div>}
+          {error && (
+            <div className="error-box">
+              <IconAlert size={16} />
+              <span className="error-text">{error}</span>
+              {conn === 'disconnected' && (
+                // 进房被服务器拒绝（房间已存在 / 房间不存在 / 房间名非法 / 密码错误…）：
+                // 给一个明确的「修改后重新进入」出口，而不是只能再点一次按钮硬试。
+                <button className="btn sm error-action" onClick={() => { setError(''); setConn('idle') }}>
+                  重新输入
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="form-actions">
             <button className="btn primary lg" disabled={busy} onClick={isJoin ? doJoin : doCreate}>

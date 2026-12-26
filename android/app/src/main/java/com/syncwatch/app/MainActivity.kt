@@ -86,6 +86,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private lateinit var etRoom: EditText
     private lateinit var etPass: EditText
     private lateinit var roomFields: View
+    private lateinit var tvRoomLabel: TextView
     private lateinit var btnTogglePassword: TextView
     private lateinit var passwordContainer: View
     private lateinit var advancedToggle: View
@@ -399,6 +400,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         etRoom = findViewById(R.id.etRoom)
         etPass = findViewById(R.id.etPass)
         roomFields = findViewById(R.id.roomFields)
+        tvRoomLabel = findViewById(R.id.tvRoomLabel)
         btnTogglePassword = findViewById(R.id.btnTogglePassword)
         passwordContainer = findViewById(R.id.passwordContainer)
         advancedToggle = findViewById(R.id.advancedToggle)
@@ -498,7 +500,9 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
                 homeCard.animate().alpha(1f).setDuration(120L).start()
             }.start()
         }
-        roomFields.visibility = if (isJoinMode) View.VISIBLE else View.GONE
+        // Issue #17：创建 / 加入两个 Tab 都显示房间名输入（创建时选填，加入时必填），只切文案。
+        roomFields.visibility = View.VISIBLE
+        updateRoomFieldLabels()
         btnJoin.text = getString(if (isJoinMode) R.string.action_join else R.string.action_create_start)
         tabCreate.setBackgroundResource(
             if (isJoinMode) R.drawable.bg_segment_unselected else R.drawable.bg_segment_selected
@@ -509,6 +513,12 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         tabCreate.setTextColor(getColor(if (isJoinMode) R.color.text_secondary else R.color.text_primary))
         tabJoin.setTextColor(getColor(if (isJoinMode) R.color.text_primary else R.color.text_secondary))
         updatePasswordToggleLabel()
+    }
+
+    /** Issue #17：按模式切换房间名输入框的 label/hint。 */
+    private fun updateRoomFieldLabels() {
+        tvRoomLabel.setText(if (isJoinMode) R.string.label_room_join else R.string.label_room_create)
+        etRoom.setHint(if (isJoinMode) R.string.hint_room_join else R.string.hint_room_create)
     }
 
     private fun togglePasswordField() {
@@ -557,12 +567,27 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
             showFormError("请先选择本地视频；房间里每个人都需要使用同一份片源")
             return
         }
-        val room = etRoom.text.toString().trim().uppercase()
-        if (isJoinMode && room.isEmpty()) {
-            showFormError("请输入朋友发来的房间码")
+        // Issue #17：自定义房间名（<= 6 个字符，中/英/数字）。
+        // 创建模式选填（留空由服务端随机生成），加入模式必填；两者都用 RoomCodeValidator 校验。
+        val roomRaw = etRoom.text.toString()
+        val room = RoomCodeValidator.normalize(roomRaw)
+        if (isJoinMode) {
+            if (room.isEmpty()) {
+                showFormError("请输入朋友发来的房间名")
+                etRoom.requestFocus()
+                return
+            }
+            if (!RoomCodeValidator.isValid(room)) {
+                showFormError(RoomCodeValidator.LENGTH_RULE)
+                etRoom.requestFocus()
+                return
+            }
+        } else if (room.isNotEmpty() && !RoomCodeValidator.isValid(room)) {
+            showFormError("自定义房间名不合法：${RoomCodeValidator.LENGTH_RULE}")
             etRoom.requestFocus()
             return
         }
+        val action = if (isJoinMode) "join" else "create"
         val server = normalizeServer(etServer.text.toString())
         if (server.isEmpty()) {
             showFormError("服务器地址不能为空，可在高级设置中填写")
@@ -572,6 +597,8 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
             return
         }
 
+        // 落盘规范化后的房间名（输入框也回填，让用户看到实际使用的值）
+        etRoom.setText(room)
         cfg.edit()
             .putString("server", server)
             .putString("name", name)
@@ -604,7 +631,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         startProgressTicker()
 
         engine = SyncEngine(server, name, this, this, diagnostics).also {
-            it.connect(if (isJoinMode) room.ifBlank { null } else null, etPass.text.toString())
+            it.connect(room.ifBlank { null }, etPass.text.toString(), action)
         }
     }
 
@@ -947,6 +974,8 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
             engine?.startHeartbeat()
         }
 
+        // Issue #17：服务端在 action=join 时绝不会自动建房（不存在会返回 joinError），
+        // 这里的临时建房兜底只对旧客户端/自动重连（省略 action）生效。
         if (created && isJoinMode && pendingRequestedRoom.isNotBlank() && !reconnected) {
             showBlocker(
                 "没有加入朋友的房间",
@@ -976,10 +1005,17 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         }
     }
 
+    /**
+     * Issue #17：服务端 joinError（如「房间已存在，请换一个房间名或改为加入房间」「房间不存在，请检查房间名是否正确」）。
+     * 回到首页大厅并把原因展示在表单错误条里，避免停在连接中/播放页形成卡死状态。
+     */
     override fun onJoinError(msg: String) {
         diagnostics.event("session", "join error: $msg")
-        leaveRoom()
-        showBlocker("没有加入房间", msg)
+        mainHandler.post {
+            if (!isPlayerVisible) return@post
+            leaveRoom()
+            showFormError(msg)
+        }
     }
 
     override fun onDisconnected() {

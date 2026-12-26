@@ -4,10 +4,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
 )
@@ -32,11 +36,54 @@ type MemberInfo struct {
 	Online   bool    `json:"online"`
 }
 
+// 进房意图（Issue #17），与 server/main.go 的 handleJoin 约定一致：
+//   - "create" 创建房间：自定义房间名必须合法，已存在则 joinError；留空由服务器随机生成；
+//   - "join"   加入已有房间：不存在则 joinError，绝不静默新建；
+//   - ""       自动重连 / 旧客户端：不存在则新建、存在则加入（兼容语义）。
+const (
+	ActionCreate = "create"
+	ActionJoin   = "join"
+)
+
+// invalidRoomCodeMsg 与 server/main.go、windows/main.go 的文案保持一致，
+// 用户无论在哪个端看到规则都相同。
+const invalidRoomCodeMsg = "房间名最多 6 个字符，仅支持中文、英文字母和数字"
+
+// normalizeRoomCode 去掉首尾空白，并把 ASCII a-z 转成 A-Z（与服务端规则一致）。
+// 汉字与数字保持不变；其它字符原样保留，交给 validateRoomCode 拒绝（报错时能告知用户）。
+func normalizeRoomCode(raw string) string {
+	s := strings.TrimSpace(raw)
+	out := make([]rune, 0, len(s))
+	for _, r := range s {
+		if r >= 'a' && r <= 'z' {
+			r -= 'a' - 'A'
+		}
+		out = append(out, r)
+	}
+	return string(out)
+}
+
+// validateRoomCode 校验已经 normalizeRoomCode 过的房间名（与服务端规则一致）：
+// 1~6 个 Unicode 字符（中文按 rune 计），仅允许汉字、A-Z 和 0-9。
+func validateRoomCode(code string) error {
+	n := utf8.RuneCountInString(code)
+	if n < 1 || n > 6 {
+		return errors.New(invalidRoomCodeMsg)
+	}
+	for _, r := range code {
+		if !(unicode.Is(unicode.Han, r) || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')) {
+			return errors.New(invalidRoomCodeMsg)
+		}
+	}
+	return nil
+}
+
 type Msg struct {
 	Type     string       `json:"type"`
 	Room     string       `json:"room,omitempty"`
 	Name     string       `json:"name,omitempty"`
 	Password string       `json:"password,omitempty"`
+	Action   string       `json:"action,omitempty"` // 仅 join 首包：create / join；重连为空
 	Position float64      `json:"position,omitempty"`
 	Rate     float64      `json:"rate,omitempty"`
 	State    string       `json:"state,omitempty"`
@@ -69,6 +116,10 @@ type SyncClient struct {
 	room    string
 	name    string
 	pass    string
+
+	// joinAction 是本次进房意图（Issue #17）：只随**首次** join 发送。
+	// 一旦 hello 成功过，自动重连一律发空 action（"room already exists" 绝不能把重连打死）。
+	joinAction string
 
 	// 服务器最近一次告知的权威状态
 	roomState    string
@@ -114,15 +165,17 @@ func (c *SyncClient) emit(kind string, data interface{}) {
 	}
 }
 
-// Connect 建立连接并发送 join。room 为空表示创建新房间。
+// Connect 建立连接并发送 join。
+//
+// action（Issue #17）："create" / "join"，空表示沿用旧语义（不存在则新建）。
+// room：创建房间时是自定义房间名（可为空 = 服务器随机生成），加入时是目标房间名。
 // 首次连不上直接返回错误给界面（用户需要马上知道地址填错了），
 // 连上之后的断线由 readLoop 里的 reconnect 负责。
-func (c *SyncClient) Connect(server, room, name, password string) error {
+func (c *SyncClient) Connect(server, room, name, password, action string) error {
 	c.mu.Lock()
 	c.server, c.name, c.pass = normalizeServer(server), name, password
-	if room != "" {
-		c.room = room
-	}
+	c.room = room
+	c.joinAction = normalizeJoinAction(action)
 	c.closed = false
 	c.helloDone = false
 	c.lastMemberState = ""
@@ -136,10 +189,35 @@ func (c *SyncClient) Connect(server, room, name, password string) error {
 	return nil
 }
 
+// normalizeJoinAction 统一进房意图的取值：只认 create / join，其余一律视为自动（""）。
+func normalizeJoinAction(action string) string {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case ActionCreate:
+		return ActionCreate
+	case ActionJoin:
+		return ActionJoin
+	default:
+		return ""
+	}
+}
+
+// joinMsg 组装一条 join 消息：只有首次 join（hello 还没成功过）才携带 action。
+// 自动重连必须发空 action —— 服务端对 action=create 且房间已存在时返回 joinError，
+// 若重连还带着 "create"，网络抖一下就再也回不来了（Issue #17 的核心坑）。
+func (c *SyncClient) joinMsg() Msg {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	join := Msg{Type: "join", Room: c.room, Name: c.name, Password: c.pass}
+	if !c.helloDone {
+		join.Action = c.joinAction
+	}
+	return join
+}
+
 // dialAndJoin 建一条新连接并发出 join（首次连接与重连共用）。
 func (c *SyncClient) dialAndJoin() error {
 	c.mu.Lock()
-	server, room, name, pass := c.server, c.room, c.name, c.pass
+	server := c.server
 	c.mu.Unlock()
 
 	url := fmt.Sprintf("ws://%s/ws", server)
@@ -153,15 +231,12 @@ func (c *SyncClient) dialAndJoin() error {
 	c.conn = conn
 	c.mu.Unlock()
 
-	join := Msg{Type: "join", Name: name, Password: pass}
-	if room != "" {
-		join.Room = room
-	}
+	join := c.joinMsg()
 	if err := c.send(join); err != nil {
 		conn.Close()
 		return err
 	}
-	logf("join 已发送 server=%s room=%q name=%s", server, room, name)
+	logf("join 已发送 server=%s room=%q name=%s action=%q", server, join.Room, join.Name, join.Action)
 	return nil
 }
 
@@ -350,23 +425,36 @@ func (c *SyncClient) handle(m Msg) {
 		c.emit("notice", m.Name+" 离开了房间")
 
 	case "joinError":
-		c.mu.Lock()
-		retrying := c.reconnecting
-		if !retrying {
-			c.closed = true
-		}
-		c.mu.Unlock()
-		// 重连时最常撞到的是"昵称被自己那条还没超时的旧连接占着"，
-		// 服务端 60 秒读超时后会自己清掉，等下一轮再试即可。
-		if retrying {
-			logf("重连被拒绝: %s（稍后重试）", m.Error)
-			return
-		}
-		c.emit("error", m.Error)
+		c.handleJoinError(m.Error)
 
 	case "error":
 		c.emit("error", m.Error)
 	}
+}
+
+// handleJoinError 处理服务端显式拒绝进房（Issue #17）：
+// 房间已存在 / 房间不存在 / 房间名非法 / 密码错误 / 昵称被占用 都走这里。
+//
+// 首次进房被拒：连接已失效，标 closed 并把服务端原文透传给界面（joinAttempt 失败）。
+// 重连被拒：最常撞到的是"昵称被自己那条还没超时的旧连接占着"，服务端 60 秒
+// 读超时后会自己清掉；即使不是，下一轮重连也会再试一次，等下一轮即可，
+// 因此这里只记日志、不把界面打成"已断开"。
+func (c *SyncClient) handleJoinError(msg string) {
+	if strings.TrimSpace(msg) == "" {
+		msg = "加入房间失败，请稍后重试"
+	}
+	c.mu.Lock()
+	retrying := c.reconnecting
+	if !retrying {
+		c.closed = true
+	}
+	c.mu.Unlock()
+	if retrying {
+		logf("重连被拒绝: %s（稍后重试）", msg)
+		return
+	}
+	logf("进房被拒绝: %s", msg)
+	c.emit("joinError", msg)
 }
 
 // targetPos 用服务器锚点推算当前播放位置。

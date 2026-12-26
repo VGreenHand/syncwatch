@@ -57,6 +57,10 @@ type App struct {
 	// quitting 表示"用户确实要退出进程"（托盘菜单「退出程序」）。
 	// 只有它为 true 时 beforeClose 才放行，否则关窗一律隐藏到托盘继续运行（issue #10）。
 	quitting bool
+
+	// joinAction 是本次进房意图（create / join，Issue #17），用于把服务端的 joinError
+	// 翻译成对用户友好的提示（房间已存在 / 房间不存在 / 房间名非法…）。
+	joinAction string
 }
 
 // 配置缺省值。单独列成常量，normalizeConfig 与测试都用它，避免散落数字。
@@ -755,7 +759,11 @@ func (a *App) StopVideo() {
 
 // ---------- 房间 ----------
 
-func (a *App) startSync(server, room, name, password string) error {
+// startSync 建立同步连接。action 是进房意图（Issue #17）：
+//   - "create"：用 room 作为自定义房间名创建房间，room 为空则服务器随机生成；
+//   - "join"：加入名为 room 的已有房间；
+//   - ""：旧语义（不存在则新建），仅保留给兼容路径。
+func (a *App) startSync(server, room, name, password, action string) error {
 	a.stopSync()
 
 	sc := newSyncClient(func(ev SyncEvent) { a.onSyncEvent(ev) }, func() (float64, bool) {
@@ -770,15 +778,17 @@ func (a *App) startSync(server, room, name, password string) error {
 
 	a.mu.Lock()
 	a.sync = sc
+	a.roomCode = room // 自定义房间名先填上；hello 回来会换成服务器确认的最终值
+	a.joinAction = normalizeJoinAction(action)
 	a.connState = "connecting"
 	a.mu.Unlock()
 
-	logf("连接: server=%s room=%q name=%s loopback=%v", server, room, name, isLoopbackAddr(server))
+	logf("连接: server=%s room=%q name=%s action=%q loopback=%v", server, room, name, action, isLoopbackAddr(server))
 	if isLoopbackAddr(server) {
 		logf("警告: %s 是回环地址，只有本机能连；如果朋友不在同一台电脑，双方会各自连到不同的服务器", server)
 	}
-	wailsruntime.EventsEmit(a.ctx, "room:connecting", map[string]interface{}{"room": room})
-	if err := sc.Connect(server, room, name, password); err != nil {
+	wailsruntime.EventsEmit(a.ctx, "room:connecting", map[string]interface{}{"room": room, "action": action})
+	if err := sc.Connect(server, room, name, password, action); err != nil {
 		a.mu.Lock()
 		a.connState = "disconnected"
 		a.mu.Unlock()
@@ -793,6 +803,7 @@ func (a *App) stopSync() {
 	a.sync = nil
 	a.roomState = ""
 	a.roomCode = ""
+	a.joinAction = ""
 	a.connState = "idle"
 	// 离房/换房要清掉语音凭据：Token 属于"上一个房间"，留着只会让前端连错房间。
 	a.voiceURL, a.voiceToken = "", ""
@@ -802,8 +813,10 @@ func (a *App) stopSync() {
 	}
 }
 
-// CreateRoom 用当前已载入的视频创建房间。
-func (a *App) CreateRoom(name, password string) (map[string]interface{}, error) {
+// CreateRoom 用当前已载入的视频创建房间（Issue #17：支持自定义房间名）。
+// customRoom 留空表示由服务器随机生成 6 位房间码；填了则按「中文/英文/数字、最多 6 字」
+// 校验，规范化后通过 action=create 发给服务器，已存在时由服务器返回 joinError。
+func (a *App) CreateRoom(customRoom, name, password string) (map[string]interface{}, error) {
 	a.mu.Lock()
 	hasVideo := a.player != nil
 	server := a.cfg.Server
@@ -818,22 +831,32 @@ func (a *App) CreateRoom(name, password string) (map[string]interface{}, error) 
 	if strings.TrimSpace(name) == "" {
 		return nil, fmt.Errorf("请填写昵称")
 	}
-	if err := a.startSync(server, "", name, password); err != nil {
+	code := ""
+	if strings.TrimSpace(customRoom) != "" {
+		code = normalizeRoomCode(customRoom)
+		if err := validateRoomCode(code); err != nil {
+			return nil, err
+		}
+	}
+	if err := a.startSync(server, code, name, password, ActionCreate); err != nil {
 		return nil, err
 	}
-	return map[string]interface{}{"ok": true}, nil
+	return map[string]interface{}{"ok": true, "room": code}, nil
 }
 
-// JoinRoom 加入已有房间。
+// JoinRoom 加入已有房间（Issue #17：action=join，房间不存在由服务器返回 joinError）。
 func (a *App) JoinRoom(room, name, password string) (map[string]interface{}, error) {
 	a.mu.Lock()
 	hasVideo := a.player != nil
 	server := a.cfg.Server
 	a.mu.Unlock()
 
-	room = strings.ToUpper(strings.TrimSpace(room))
-	if room == "" {
-		return nil, fmt.Errorf("请填写房间码")
+	code := normalizeRoomCode(room)
+	if code == "" {
+		return nil, fmt.Errorf("请填写房间名")
+	}
+	if err := validateRoomCode(code); err != nil {
+		return nil, err
 	}
 	if !hasVideo {
 		return nil, fmt.Errorf("请先选择一部本地视频")
@@ -844,10 +867,62 @@ func (a *App) JoinRoom(room, name, password string) (map[string]interface{}, err
 	if strings.TrimSpace(name) == "" {
 		return nil, fmt.Errorf("请填写昵称")
 	}
-	if err := a.startSync(server, room, name, password); err != nil {
+	if err := a.startSync(server, code, name, password, ActionJoin); err != nil {
 		return nil, err
 	}
-	return map[string]interface{}{"ok": true}, nil
+	return map[string]interface{}{"ok": true, "room": code}, nil
+}
+
+// currentJoinAction 返回本次进房意图（create / join / ""），受 mu 保护。
+func (a *App) currentJoinAction() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.joinAction
+}
+
+// ensureRoomActionHint 在服务端没有 action 约定（旧版服务器，create 已存在时会静默加入）
+// 时，为「创建却进了已有房间」这种罕见情况补一条提示；新服务器会直接返回 joinError，
+// 走到这里的 created=false 只会出现在旧版服务器上。
+func ensureRoomActionHint(action string, created bool) string {
+	if action == ActionCreate && !created {
+		return "该房间名已存在，已进入已有房间；要新建房间请换一个房间名"
+	}
+	return ""
+}
+
+// friendlyJoinError 把服务端 joinError 的原文翻译成界面直接可用的提示。
+// 服务端文案是英文（name already taken / wrong room password / room full …），
+// 而自定义房间名相关的几条已经是中文（Issue #17）；这里统一成中文提示，
+// 未知错误原样保留，方便排查而不是被吞掉。
+func friendlyJoinError(msg, action string) string {
+	m := strings.TrimSpace(msg)
+	low := strings.ToLower(m)
+	switch {
+	case m == "":
+		return "加入房间失败，请稍后重试"
+	case strings.Contains(m, "房间名最多"):
+		return m // 房间名规则（服务端原文已是中文）
+	case strings.Contains(m, "房间已存在") || strings.Contains(low, "already exists"):
+		return "房间已存在，请换一个房间名或改为加入房间"
+	case strings.Contains(m, "房间不存在") || strings.Contains(low, "not found") || strings.Contains(low, "does not exist"):
+		return "房间不存在，请检查房间名是否正确"
+	case strings.Contains(low, "unknown action"):
+		return "服务器版本过旧，暂不支持该操作，请升级服务器"
+	case m == "name required" || strings.Contains(low, "nickname") || strings.Contains(low, "name required"):
+		return "请填写昵称"
+	case strings.Contains(low, "name already taken"):
+		return "该昵称已被房间里的成员占用，请换一个昵称"
+	case strings.Contains(low, "password") || strings.Contains(low, "密码"):
+		return "房间密码不正确，请检查后重试"
+	case strings.Contains(low, "room full") || strings.Contains(m, "房间已满"):
+		return "房间人数已满"
+	case strings.Contains(m, "请输入房间名"):
+		return "请填写房间名"
+	}
+	if action == ActionJoin && strings.Contains(m, "请输入") {
+		return "请填写房间名"
+	}
+	return m
 }
 
 // LeaveRoom 离开房间并停止播放。
@@ -1072,6 +1147,7 @@ func (a *App) onSyncEvent(ev SyncEvent) {
 		a.connState = "connected"
 		a.fileSent = false
 		a.voiceURL, a.voiceToken = voiceURL, voiceToken
+		action := a.joinAction
 		name, size, dur := a.videoName, a.videoSize, a.videoDur
 		sc := a.sync
 		a.mu.Unlock()
@@ -1081,10 +1157,16 @@ func (a *App) onSyncEvent(ev SyncEvent) {
 		// 只有完整有效的片源信息才发送并标记完成；duration=0 时等待 mpv 事件补发。
 		a.trySendFileInfo(sc, name, size, dur)
 
+		// 旧版服务器没有 action 语义时，create 撞到已有房间会静默加入 —— 补一条明确提示。
+		hint := ""
+		if !again {
+			hint = ensureRoomActionHint(action, created)
+		}
 		wailsruntime.EventsEmit(a.ctx, "room:joined", map[string]interface{}{
 			"room": room, "created": created, "state": state,
 			"position": pos, "rate": rate, "members": members, "again": again,
 			"voiceUrl": voiceURL, "voiceToken": voiceToken,
+			"action": action, "hint": hint,
 		})
 
 	case "state":
@@ -1110,6 +1192,18 @@ func (a *App) onSyncEvent(ev SyncEvent) {
 		a.connState = "reconnecting"
 		a.mu.Unlock()
 		wailsruntime.EventsEmit(a.ctx, "room:reconnecting", ev.Data)
+
+	case "joinError":
+		// Issue #17：服务端显式拒绝进房（房间已存在 / 不存在 / 名称非法 / 密码错误…）。
+		// 把服务端原文翻译成友好提示后发给前端，前端按 room:error 展示（表单页直接显示，
+		// 尚未切到播放页）。这里只透传，不再动 joinAttempt 等前端状态。
+		msg, _ := ev.Data.(string)
+		friendly := friendlyJoinError(msg, a.currentJoinAction())
+		logf("进房失败: server=%q uimsg=%q", msg, friendly)
+		a.mu.Lock()
+		a.connState = "disconnected"
+		a.mu.Unlock()
+		wailsruntime.EventsEmit(a.ctx, "room:error", friendly)
 
 	case "error":
 		a.mu.Lock()

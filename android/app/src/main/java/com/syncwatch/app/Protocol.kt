@@ -12,12 +12,19 @@ data class MemberInfo(
 )
 
 object Protocol {
-    fun join(room: String?, name: String, password: String): String =
+    /**
+     * Issue #17：join 增加可选 action（"create" / "join" / null=自动重连）。
+     * 房间名走 RoomCodeValidator.normalize（trim + ASCII a-z -> A-Z，保留汉字与数字），
+     * 不再用 String.uppercase()（会把全角/非 ASCII 字符也改写）。
+     */
+    fun join(room: String?, name: String, password: String, action: String? = null): String =
         JSONObject().apply {
             put("type", "join")
-            if (!room.isNullOrBlank()) put("room", room.trim().uppercase())
+            val normalizedRoom = if (room.isNullOrBlank()) "" else RoomCodeValidator.normalize(room)
+            if (normalizedRoom.isNotEmpty()) put("room", normalizedRoom)
             put("name", name.trim())
             put("password", password)
+            if (!action.isNullOrBlank()) put("action", action)
         }.toString()
 
     fun play(pos: Double, rate: Float) = JSONObject().apply {

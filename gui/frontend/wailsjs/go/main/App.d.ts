@@ -8,7 +8,7 @@ export function ClearLogs():Promise<void>;
 
 export function CopyText(arg1:string):Promise<void>;
 
-export function CreateRoom(arg1:string,arg2:string):Promise<Record<string, any>>;
+export function CreateRoom(arg1:string,arg2:string,arg3:string):Promise<Record<string, any>>;
 
 export function DebugIntent():Promise<Record<string, string>>;
 

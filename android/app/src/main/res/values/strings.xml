@@ -9,6 +9,11 @@
     <string name="hint_nickname">例如：小明</string>
     <string name="label_room_code">房间码</string>
     <string name="hint_room_code">输入朋友发来的 6 位房间码</string>
+    <!-- Issue #17：自定义房间名（<= 6 个字符，中/英/数字），创建与加入两个模式各自文案 -->
+    <string name="label_room_create">自定义房间名（选填）</string>
+    <string name="hint_room_create">选填，留空自动生成；最多 6 个字符，支持中文/英文/数字</string>
+    <string name="label_room_join">房间名</string>
+    <string name="hint_room_join">输入朋友发来的房间名；最多 6 个字符，支持中文/英文/数字</string>
     <string name="label_video">本地视频</string>
     <string name="pick_video">选择视频</string>
     <string name="pick_video_hint">需与好友使用同一片源</string>

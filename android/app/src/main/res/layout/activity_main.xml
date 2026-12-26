@@ -273,30 +273,31 @@
                         android:textSize="13sp" />
                 </LinearLayout>
 
+                <!-- Issue #17：创建 / 加入两个 Tab 都显示房间名输入；文案（label/hint）由 MainActivity 按模式切换。 -->
                 <LinearLayout
                     android:id="@+id/roomFields"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:visibility="gone">
+                    android:orientation="vertical">
 
                     <TextView
+                        android:id="@+id/tvRoomLabel"
                         style="@style/Text.Sync.Label"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="16dp"
-                        android:text="@string/label_room_code" />
+                        android:text="@string/label_room_create" />
 
+                    <!-- inputType=text（不用 textCapCharacters）：否则中文输入法会被强制大写/联想干扰 -->
                     <EditText
                         android:id="@+id/etRoom"
                         style="@style/Widget.Sync.EditText"
                         android:layout_width="match_parent"
                         android:layout_height="50dp"
                         android:layout_marginTop="6dp"
-                        android:hint="@string/hint_room_code"
+                        android:hint="@string/hint_room_create"
                         android:importantForAutofill="no"
-                        android:inputType="textCapCharacters"
-                        android:maxLength="6" />
+                        android:inputType="text" />
                 </LinearLayout>
 
                 <TextView

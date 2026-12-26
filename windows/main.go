@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -18,6 +19,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Microsoft/go-winio"
 	"github.com/gorilla/websocket"
@@ -32,8 +35,13 @@ const (
 // ---------- 消息（与服务端协议一致） ----------
 
 type Msg struct {
-	Type     string       `json:"type"`
-	Room     string       `json:"room,omitempty"`
+	Type string `json:"type"`
+	Room string `json:"room,omitempty"`
+	// Action 仅用于 join（Issue #17）：
+	//   "create" 创建房间（房间已存在则 joinError；room 为空则服务器随机生成 6 位码）
+	//   "join"   加入已存在的房间（不存在则 joinError，绝不自动新建）
+	//   ""       旧客户端 / 自动重连：不存在则新建，存在则加入
+	Action   string       `json:"action,omitempty"`
 	Password string       `json:"password,omitempty"`
 	Name     string       `json:"name,omitempty"`
 	Position float64      `json:"position,omitempty"`
@@ -49,6 +57,49 @@ type Msg struct {
 	// Created 仅 hello 携带：true=本次新建了房间，false=加入了已存在的房间
 	Created bool `json:"created,omitempty"`
 }
+
+// invalidRoomCodeMsg 与 server/main.go 的文案保持一致，方便用户对照服务端提示。
+const invalidRoomCodeMsg = "房间名最多 6 个字符，仅支持中文、英文字母和数字"
+
+// normalizeRoomCode 去掉首尾空白，并把 ASCII a-z 转成 A-Z（与服务端规则一致）。
+// 汉字与数字保持不变；其它字符原样保留，交给 validateRoomCode 拒绝。
+func normalizeRoomCode(raw string) string {
+	s := strings.TrimSpace(raw)
+	out := make([]rune, 0, len(s))
+	for _, r := range s {
+		if r >= 'a' && r <= 'z' {
+			r -= 'a' - 'A'
+		}
+		out = append(out, r)
+	}
+	return string(out)
+}
+
+// validateRoomCode 校验已经 normalizeRoomCode 过的房间名（与服务端规则一致）：
+// 1~6 个 Unicode 字符（中文按 rune 计），只能包含汉字、A-Z 和 0-9。
+func validateRoomCode(code string) error {
+	n := utf8.RuneCountInString(code)
+	if n < 1 || n > 6 {
+		return errors.New(invalidRoomCodeMsg)
+	}
+	for _, r := range code {
+		if !(unicode.Is(unicode.Han, r) || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')) {
+			return errors.New(invalidRoomCodeMsg)
+		}
+	}
+	return nil
+}
+
+// RoomAction 是本端进房意图："create" 创建新房间，"join" 加入已有房间。
+// 自动重连时发空字符串，沿用服务端"不存在则新建"的兼容语义。
+type RoomAction string
+
+const (
+	ActionCreate RoomAction = "create"
+	ActionJoin   RoomAction = "join"
+	// ActionAuto：自动重连 / 旧版 -action 为空，保持 getOrCreateRoom 语义。
+	ActionAuto RoomAction = ""
+)
 
 type MemberInfo struct {
 	Name     string  `json:"name"`
@@ -234,6 +285,12 @@ var (
 	wsMu     sync.Mutex
 	myName   string
 	roomCode string
+	// roomAction 是进房时发送的 action；自动重连改回 ActionAuto。
+	roomAction RoomAction
+	// requestedRoom 是用户启动时填的房间名（空 = 想新建房间），用于房间横幅提示。
+	requestedRoom string
+	// joined 表示已经成功收到过服务器 hello（重连时据此判断是"重连"还是"首次进房"）。
+	joined atomic.Bool
 	filePath string
 
 	// 收到 hello 前忽略本地事件（避免 mpv 初始 --pause 触发误广播）
@@ -517,9 +574,12 @@ func wsReadLoop() {
 		switch m.Type {
 		case "hello":
 			helloOnce.Do(func() { helloRecv.Store(true) })
-			requested := roomCode // 覆盖前先留住用户启动时填的码
 			roomCode = m.Room
-			printRoomBanner(m.Room, m.Created, requested)
+			// 重连成功后不再弹房间横幅，也不再把"已存在/新建"误报给用户。
+			first := !joined.Swap(true)
+			if first {
+				printRoomBanner(m.Room, m.Created, requestedRoom, roomAction)
+			}
 			log.Printf("%s 成员: %s，状态: %s @%.1fs",
 				green("[房间]"), namesOf(m.Members), stateLabel(m.State), m.Position)
 			applyRemoteState(m.State, m.Position, m.Rate, "进入房间同步")
@@ -537,9 +597,35 @@ func wsReadLoop() {
 		case "leave":
 			log.Printf("%s %s 离开了房间", dim("[成员]"), m.Name)
 		case "joinError", "error":
-			log.Printf("%s %s", red("[错误]"), red(m.Error))
+			printJoinError(m.Error, requestedRoom, roomAction)
 			os.Exit(1)
 		}
+	}
+}
+
+// printJoinError 把服务端 joinError 清楚展示给用户：红色错误行 + 针对常见失败的下一步提示。
+func printJoinError(errText, requested string, action RoomAction) {
+	log.Printf("%s %s", red("[错误]"), red(errText))
+	hint := ""
+	switch {
+	case strings.Contains(errText, "房间已存在"):
+		hint = "该房间已存在。请换一个房间名重新创建，或选择「加入房间」进别人的房间。"
+	case strings.Contains(errText, "房间不存在"):
+		hint = "请确认朋友发给你的房间名是否正确（英文不区分大小写，最多 6 个字符）。"
+	case strings.Contains(errText, "请输入房间名"), strings.Contains(errText, "房间名最多"):
+		hint = "房间名需 1~6 个字符，仅支持中文、英文字母和数字。"
+	case strings.Contains(errText, "wrong room password"):
+		hint = "房间密码不对，请和房主确认后重新启动。"
+	case strings.Contains(errText, "room full"):
+		hint = "房间已满（最多 5 人），请稍后再试。"
+	case strings.Contains(errText, "name already taken"):
+		hint = "这个昵称已经有人在用，请换一个昵称重新启动。"
+	}
+	if hint == "" && requested != "" && action == ActionJoin {
+		hint = "请核对房间名「" + requested + "」是否正确。"
+	}
+	if hint != "" {
+		log.Printf("%s %s", yellow("[提示]"), hint)
 	}
 }
 
@@ -574,6 +660,9 @@ func reconnect() {
 		wsMu.Lock()
 		ws = c
 		wsMu.Unlock()
+		// 自动重连：action 置空，沿用"房间存在则加入、被回收则重建"的兼容语义。
+		// 绝不能再用 "create"：那样服务端会认为你想新建，重连一直失败。
+		roomAction = ActionAuto
 		joinRoom(c)
 		log.Printf("%s 成功", green("[重连]"))
 		return
@@ -587,7 +676,8 @@ func reconnect() {
 var (
 	serverAddr = flag.String("server", defaultServerAddr(), "服务器地址 host:port（默认读取 server.txt / 环境变量 SYNCWATCH_SERVER）")
 	nameFlag   = flag.String("name", "", "你的昵称")
-	roomFlag   = flag.String("room", "", "房间码（留空则由服务器创建新房间）")
+	roomFlag   = flag.String("room", "", "房间名（1~6 个字符，中/英/数字；留空则由服务器创建新房间）")
+	actionFlag = flag.String("action", "", "进房动作：create=创建房间，join=加入房间（留空则交互选择；指定了 -room 时默认 join）")
 	passFlag   = flag.String("password", "", "房间密码")
 	fileFlag   = flag.String("file", "", "本地视频文件路径")
 	mpvFlag    = flag.String("mpv", "", "mpv.exe 路径（默认自动寻找）")
@@ -627,7 +717,7 @@ func serverURL() string {
 }
 
 func joinRoom(c *websocket.Conn) {
-	msg := Msg{Type: "join", Name: myName, Password: *passFlag}
+	msg := Msg{Type: "join", Name: myName, Password: *passFlag, Action: string(roomAction)}
 	// 必须用 roomCode 而不是 *roomFlag：
 	// 房间码是运行时交互输入的，*roomFlag（命令行参数）通常是空的。
 	// 原来重连时这里传空，服务端就 randomCode() 新建一个房间 ——
@@ -700,6 +790,151 @@ func readLine(def string) string {
 	return s
 }
 
+// ---------- 房间模式交互（Issue #17） ----------
+
+// parseRoomAction 解析 -action 命令行参数（大小写不敏感，trimmed）。
+// "" → force=false（未指定，由交互流程决定）；"create"/"join" → 对应动作；
+// 其它值返回错误，由调用方提示后退出。
+func parseRoomAction(raw string) (action RoomAction, force bool, err error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return ActionAuto, false, nil
+	case "create":
+		return ActionCreate, true, nil
+	case "join":
+		return ActionJoin, true, nil
+	default:
+		return ActionAuto, false, fmt.Errorf("未知的 -action %q（只能是 create 或 join）", raw)
+	}
+}
+
+// defaultActionForRoom 决定交互流程的默认动作：用户指定了 -room 时默认"加入房间"，
+// 否则默认"创建房间"。
+func defaultActionForRoom(roomFlag string) RoomAction {
+	if strings.TrimSpace(roomFlag) != "" {
+		return ActionJoin
+	}
+	return ActionCreate
+}
+
+// parseModeChoice 解析模式选择输入：回车=默认动作，1=创建，2=加入，其它返回错误。
+func parseModeChoice(s string, def RoomAction) (RoomAction, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "":
+		return def, nil
+	case "1", "create":
+		return ActionCreate, nil
+	case "2", "join":
+		return ActionJoin, nil
+	default:
+		return ActionAuto, fmt.Errorf("请输入 1（创建房间）、2（加入房间），或直接回车")
+	}
+}
+
+// resolveCreateRoom 计算创建房间时要发送的 room：
+// 输入为空 → 返回空（让服务器随机生成 6 位房间码）；否则规范化后校验，非法返回错误。
+func resolveCreateRoom(raw string) (code string, err error) {
+	code = normalizeRoomCode(raw)
+	if code == "" {
+		return "", nil
+	}
+	if err := validateRoomCode(code); err != nil {
+		return "", err
+	}
+	return code, nil
+}
+
+// resolveJoinRoom 计算加入房间时要发送的 room：必填且必须合法。
+func resolveJoinRoom(raw string) (code string, err error) {
+	code = normalizeRoomCode(raw)
+	if code == "" {
+		return "", errors.New("请输入房间名")
+	}
+	if err := validateRoomCode(code); err != nil {
+		return "", err
+	}
+	return code, nil
+}
+
+// promptRoom 在交互模式下询问"创建/加入"以及房间名，并设置 roomCode / roomAction / requestedRoom。
+// 命令行已给出 -action 时不再询问模式，只按该动作补问/校验房间名。
+func promptRoom() {
+	action, force, err := parseRoomAction(*actionFlag)
+	if err != nil {
+		log.Fatal(red(err.Error()))
+	}
+	roomName := *roomFlag
+	if !force {
+		printStep(3, 4, "房间模式", "选择要做什么：1 = 创建新房间（你就是房主）；2 = 加入朋友的房间")
+		for {
+			// 标签里直接写选项，少一次困惑；readLine 的默认值按是否已有 -room 决定。
+			fmt.Printf("      输入 1/2（直接回车 = %s）：", actionLabelCN(defaultActionForRoom(roomName)))
+			action, err = parseModeChoice(readLine(""), defaultActionForRoom(roomName))
+			if err == nil {
+				break
+			}
+			fmt.Println(red("      ") + red(err.Error()))
+		}
+	}
+	if action == ActionCreate {
+		roomName = promptRoomNameCreate(roomName)
+		roomCode = roomName
+	} else {
+		roomName = promptRoomNameJoin(roomName)
+		roomCode = roomName
+	}
+	roomAction = action
+	requestedRoom = roomName
+}
+
+// actionLabelCN 模式的中文名，用于提示文案。
+func actionLabelCN(a RoomAction) string {
+	if a == ActionJoin {
+		return "加入房间"
+	}
+	return "创建房间"
+}
+
+// promptRoomNameCreate 创建房间时询问可选的自定义房间名，返回规范化结果（空=随机）。
+func promptRoomNameCreate(current string) string {
+	if current != "" {
+		code, err := resolveCreateRoom(current)
+		if err != nil {
+			log.Fatalf(red("房间名「%s」不合法：%v"), current, err)
+		}
+		return code
+	}
+	for {
+		printStep(4, 4, "自定义房间名（可选）", "最多 6 个字符，支持中/英/数字；直接回车 = 随机生成 6 位房间码")
+		fmt.Printf("%s ", cyan(">"))
+		code, err := resolveCreateRoom(readLine(""))
+		if err == nil {
+			return code
+		}
+		fmt.Printf("%s %s\n", red("[错误]"), red(err.Error()))
+	}
+}
+
+// promptRoomNameJoin 加入房间时询问必填的房间名，返回规范化结果。
+func promptRoomNameJoin(current string) string {
+	if current != "" {
+		code, err := resolveJoinRoom(current)
+		if err != nil {
+			log.Fatalf(red("房间名「%s」不合法：%v"), current, err)
+		}
+		return code
+	}
+	for {
+		printStep(4, 4, "房间名", "朋友发给你的房间名，1~6 个字符，支持中/英/数字（英文不区分大小写）")
+		fmt.Printf("%s ", cyan(">"))
+		code, err := resolveJoinRoom(readLine(""))
+		if err == nil {
+			return code
+		}
+		fmt.Printf("%s %s\n", red("[错误]"), red(err.Error()))
+	}
+}
+
 func main() {
 	flag.Parse()
 	enableVT()
@@ -731,14 +966,9 @@ func main() {
 			log.Fatalf("找不到文件: %s", filePath)
 		}
 	}
-	roomCode = *roomFlag
-	if roomCode == "" {
-		printStep(3, 4, "房间码", "有朋友的房间码就填进去；直接回车 = 你自己创建一个新房间")
-		roomCode = readLine("")
-	}
-	roomCode = strings.ToUpper(strings.TrimSpace(roomCode))
+	promptRoom()
 	if *passFlag == "" {
-		printStep(4, 4, "房间密码", "房间没设密码就直接回车")
+		printStep(5, 5, "房间密码", "房间没设密码就直接回车")
 		*passFlag = readLine("")
 	}
 	fmt.Println()

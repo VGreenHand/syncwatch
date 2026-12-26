@@ -16,8 +16,10 @@ import (
 )
 
 type Msg struct {
-	Type       string  `json:"type"`
-	Room       string  `json:"room,omitempty"`
+	Type string `json:"type"`
+	Room string `json:"room,omitempty"`
+	// Action 仅 join 使用：create / join / 空（旧客户端兼容），见 docs/02-同步协议.md 4.1
+	Action     string  `json:"action,omitempty"`
 	Password   string  `json:"password,omitempty"`
 	Name       string  `json:"name,omitempty"`
 	Position   float64 `json:"position,omitempty"`
@@ -37,7 +39,8 @@ type Msg struct {
 var (
 	role         = flag.String("role", "b", "a=创建者等待, b=加入者发指令")
 	addr         = flag.String("addr", "127.0.0.1:8995", "服务器")
-	room         = flag.String("room", "TEST01", "房间码")
+	room         = flag.String("room", "TEST01", "房间名/房间码（1~6 个字符，中文/英文/数字，英文转大写）")
+	action       = flag.String("action", "", "join 的 action：create=创建房间 / join=加入已存在房间 / 空=旧语义")
 	nameFlag     = flag.String("name", "", "昵称（默认按 role 取 A/B）")
 	verifySecret = flag.String("verify-secret", "", "仅本地校验 voiceToken 的 HS256 签名；不打印该值")
 )
@@ -58,7 +61,7 @@ func main() {
 	if *nameFlag != "" {
 		name = *nameFlag
 	}
-	join, _ := json.Marshal(Msg{Type: "join", Room: *room, Name: name, Password: ""})
+	join, _ := json.Marshal(Msg{Type: "join", Action: *action, Room: *room, Name: name, Password: ""})
 	c.WriteMessage(websocket.TextMessage, join)
 
 	if *role == "b" {
@@ -86,8 +89,8 @@ func main() {
 		}
 		var m Msg
 		json.Unmarshal(data, &m)
-		log.Printf("A 收到: %s (state=%s pos=%.1f operator=%s members=%d created=%v err=%s) %s",
-			m.Type, m.State, m.Position, m.Operator, len(m.Members), m.Created, m.Error,
+		log.Printf("A 收到: %s (room=%s state=%s pos=%.1f operator=%s members=%d created=%v err=%s) %s",
+			m.Type, m.Room, m.State, m.Position, m.Operator, len(m.Members), m.Created, m.Error,
 			voiceSummary(m.VoiceUrl, m.VoiceToken, *verifySecret))
 	}
 }

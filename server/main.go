@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log"
 	"math"
 	"math/rand"
@@ -22,6 +23,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
 )
@@ -47,8 +50,13 @@ const (
 // ---------- 消息 ----------
 
 type Msg struct {
-	Type     string       `json:"type"`
-	Room     string       `json:"room,omitempty"`
+	Type string `json:"type"`
+	Room string `json:"room,omitempty"`
+	// Action 仅用于 join：
+	//   "create" 创建房间（房间已存在则报错，room 为空时服务器随机生成 6 位房间码）
+	//   "join"   加入已存在的房间（房间不存在则报错）
+	//   ""       旧客户端 / 自动重连：保持 getOrCreateRoom 语义（不存在则新建）
+	Action   string       `json:"action,omitempty"`
 	Password string       `json:"password,omitempty"`
 	Name     string       `json:"name,omitempty"`
 	Position float64      `json:"position,omitempty"`
@@ -299,7 +307,91 @@ func cleanupRoom(r *Room) {
 	r.mu.Unlock()
 }
 
+// ---------- 房间码规范 ----------
+
+// 自定义房间名规则（Issue #17）：
+// 1. 1~6 个 Unicode 字符（按 rune 计数，中文一个字算 1 个字符）；
+// 2. 仅允许汉字、英文字母（大小写均可，入库前统一转大写）和数字 0-9；
+// 3. 去掉首尾空白后再做上述校验。
+// 房间码在 map 里的键始终是规范化后的形式（大写英文），因此英文房间名大小写不敏感。
+const invalidRoomCodeMsg = "房间名最多 6 个字符，仅支持中文、英文字母和数字"
+
+// normalizeRoomCode 去掉首尾空白，并把 ASCII a-z 转成 A-Z。
+// 汉字与数字保持不变；其它字符也原样保留，交给 validateRoomCode 拒绝（报错时要告诉用户输入了什么）。
+func normalizeRoomCode(raw string) string {
+	s := strings.TrimSpace(raw)
+	out := make([]rune, 0, len(s))
+	for _, r := range s {
+		if r >= 'a' && r <= 'z' {
+			r -= 'a' - 'A'
+		}
+		out = append(out, r)
+	}
+	return string(out)
+}
+
+// validateRoomCode 校验已经 normalizeRoomCode 过的房间名。
+func validateRoomCode(code string) error {
+	n := utf8.RuneCountInString(code)
+	if n < 1 || n > 6 {
+		return errors.New(invalidRoomCodeMsg)
+	}
+	for _, r := range code {
+		if !(unicode.Is(unicode.Han, r) || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')) {
+			return errors.New(invalidRoomCodeMsg)
+		}
+	}
+	return nil
+}
+
 // ---------- 房间操作 ----------
+
+// createRoomAtomic 在 hubMu 保护下原子地创建房间：
+//   - code 非空且已存在 → 返回 nil,false（由调用方给出“房间已存在”错误）；
+//   - code 为空 → 在锁内生成一个不冲突的随机 6 位房间码（极端情况下重试）；
+//   - 成功 → 返回新建的房间，created=true。
+//
+// 已存在判断与插入必须在同一把锁内完成，否则两个并发 create 可能都通过“不存在”检查并互相覆盖。
+func createRoomAtomic(code, password string) (*Room, bool) {
+	hubMu.Lock()
+	defer hubMu.Unlock()
+	if code == "" {
+		for i := 0; i < 64; i++ {
+			c := randomCode()
+			if _, exists := rooms[c]; !exists {
+				code = c
+				break
+			}
+		}
+		if code == "" {
+			return nil, false
+		}
+	} else if _, exists := rooms[code]; exists {
+		return nil, false
+	}
+	r := newRoom(code, password)
+	rooms[code] = r
+	return r, true
+}
+
+// joinRoomAtomic 在 hubMu 保护下查找已存在的房间。
+func joinRoomAtomic(code string) (*Room, bool) {
+	hubMu.Lock()
+	defer hubMu.Unlock()
+	r, ok := rooms[code]
+	return r, ok
+}
+
+func newRoom(code, password string) *Room {
+	return &Room{
+		code:     code,
+		password: password,
+		state:    "paused",
+		rate:     1.0,
+		members:  map[*Member]bool{},
+		created:  time.Now(),
+	}
+}
 
 // getOrCreateRoom 返回房间以及“本次是否新建”。
 // 注意：传入一个不存在但非空的 code 也会新建房间（兼容旧客户端），
@@ -310,14 +402,7 @@ func getOrCreateRoom(code, password string) (*Room, bool) {
 	r, ok := rooms[code]
 	created := false
 	if !ok {
-		r = &Room{
-			code:     code,
-			password: password,
-			state:    "paused",
-			rate:     1.0,
-			members:  map[*Member]bool{},
-			created:  time.Now(),
-		}
+		r = newRoom(code, password)
 		rooms[code] = r
 		created = true
 	}
@@ -543,13 +628,58 @@ func (m *Member) readLoop() {
 }
 
 func (m *Member) handleJoin(msg Msg) string {
-	if msg.Room == "" {
-		msg.Room = randomCode() // 创建房间：服务器生成房间码
-	}
 	if msg.Name == "" {
 		return "name required"
 	}
-	r, created := getOrCreateRoom(msg.Room, msg.Password)
+	code := normalizeRoomCode(msg.Room)
+	action := strings.ToLower(strings.TrimSpace(msg.Action))
+	if action != "" && action != "create" && action != "join" {
+		return "unknown action: " + msg.Action + " (expected create/join)"
+	}
+
+	var r *Room
+	var created bool
+	switch action {
+	case "create":
+		// 显式创建：自定义房间名必须合法；房间已存在时绝不静默加入。
+		if code != "" {
+			if err := validateRoomCode(code); err != nil {
+				return err.Error()
+			}
+		}
+		var ok bool
+		r, ok = createRoomAtomic(code, msg.Password)
+		if !ok {
+			if code == "" {
+				return "无法生成房间码，请重试"
+			}
+			return "房间已存在，请换一个房间名或改为加入房间"
+		}
+		created = true
+	case "join":
+		// 显式加入：房间必须已存在，绝不自动新建。
+		if code == "" {
+			return "请输入房间名"
+		}
+		if err := validateRoomCode(code); err != nil {
+			return err.Error()
+		}
+		var ok bool
+		r, ok = joinRoomAtomic(code)
+		if !ok {
+			return "房间不存在，请检查房间名是否正确"
+		}
+		created = false
+	default:
+		// action 为空：旧客户端 / 自动重连，保持“不存在则新建”的兼容语义。
+		if code != "" {
+			if err := validateRoomCode(code); err != nil {
+				return err.Error()
+			}
+		}
+		r, created = getOrCreateRoom(code, msg.Password)
+	}
+
 	r.mu.Lock()
 	if r.password != "" && msg.Password != r.password {
 		r.mu.Unlock()

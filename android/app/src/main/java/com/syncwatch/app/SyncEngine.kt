@@ -124,20 +124,27 @@ class SyncEngine(
         }
     }
 
-    fun connect(room: String?, pass: String) {
+    /**
+     * 建立连接并发送初始 join。
+     * @param action "create" / "join"；null 表示自动重连或旧语义（服务端按"不存在则新建"处理）。
+     */
+    fun connect(room: String?, pass: String, action: String? = null) {
         password = pass
         if (!room.isNullOrBlank()) roomCode = room
+        val normalizedAction = action?.takeIf { it.isNotBlank() }
         val url = "ws://$server/ws"
-        Log.i(TAG, "connect $url room=$room")
-        diagnostics.event("signaling", "connect url=$url room=${room ?: "new"}")
+        Log.i(TAG, "connect $url room=$room action=${normalizedAction ?: "-"}")
+        diagnostics.event("signaling", "connect url=$url room=${room ?: "new"} action=${normalizedAction ?: "-"}")
         val req = Request.Builder().url(url).build()
         ws = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 diagnostics.event("signaling", "ws open")
-                webSocket.send(Protocol.join(room, playerName, password))
+                // Issue #17：只有初始连接带显式 action；自动重连（hello 成功后断开）必须省略 action，
+                // 否则服务端会对 create 返回"房间已存在"、对 join 也可能撞上竞态。
+                webSocket.send(Protocol.join(room, playerName, password, normalizedAction))
                 diagnostics.event(
                     "send",
-                    "join room=${room.orEmpty()} name=$playerName password=***"
+                    "join room=${room.orEmpty()} name=$playerName password=*** action=${normalizedAction ?: "-"}"
                 )
             }
 
@@ -168,7 +175,8 @@ class SyncEngine(
                 listener.onReconnecting(reconnectAttempts)
                 listener.onNotice("连接断开，第 $reconnectAttempts 次重连…")
                 main.postDelayed({
-                    if (!closed) connect(roomCode.ifBlank { null }, password)
+                    // 自动重连：省略 action（null），沿用服务端"不存在则新建"的兼容语义。
+                    if (!closed) connect(roomCode.ifBlank { null }, password, null)
                 }, RECONNECT_DELAY)
             }
         }
@@ -598,7 +606,8 @@ class SyncEngine(
         }
         if (message.optString("type") == "join") {
             return "join room=${message.optString("room")} " +
-                "name=${message.optString("name")} password=***"
+                "name=${message.optString("name")} password=*** " +
+                "action=${message.optString("action").ifBlank { "-" }}"
         }
         if (message.optString("type") == "heartbeat") {
             heartbeatCount++

@@ -14,8 +14,8 @@ export function CopyText(arg1) {
   return window['go']['main']['App']['CopyText'](arg1);
 }
 
-export function CreateRoom(arg1, arg2) {
-  return window['go']['main']['App']['CreateRoom'](arg1, arg2);
+export function CreateRoom(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CreateRoom'](arg1, arg2, arg3);
 }
 
 export function DebugIntent() {
