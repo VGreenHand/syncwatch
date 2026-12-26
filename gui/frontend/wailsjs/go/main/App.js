@@ -82,6 +82,10 @@ export function SetVideoRect(arg1, arg2, arg3, arg4, arg5, arg6) {
   return window['go']['main']['App']['SetVideoRect'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
 
+export function SetVerifyMode(arg1) {
+  return window['go']['main']['App']['SetVerifyMode'](arg1);
+}
+
 export function SetVolume(arg1) {
   return window['go']['main']['App']['SetVolume'](arg1);
 }

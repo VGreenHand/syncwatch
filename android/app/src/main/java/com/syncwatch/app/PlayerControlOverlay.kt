@@ -51,6 +51,8 @@ class PlayerControlOverlay @JvmOverloads constructor(
         fun onVideoVolumeChanged(pct: Int)
         fun onResumeReset()
         fun onResumeFollow()
+        /** Issue #18：片源不一致横幅上的「更换片源」 */
+        fun onChangeFile() {}
     }
 
     var listener: Listener? = null
@@ -94,6 +96,10 @@ class PlayerControlOverlay @JvmOverloads constructor(
     private val gestureFeedback: View
     private val feedbackValue: TextView
     private val feedbackLabel: TextView
+    /** Issue #18：片源不一致拦截横幅（位于控制层显隐容器之外，非全屏 / 全屏都始终可见）。 */
+    private val fileMismatchBanner: View
+    private val fileMismatchBannerText: TextView
+    private val fileMismatchChangeButton: TextView
 
     private val hideHandler = Handler(Looper.getMainLooper())
     private val hideControlsRunnable = Runnable { hideControls() }
@@ -113,6 +119,7 @@ class PlayerControlOverlay @JvmOverloads constructor(
     /** issue #11：代码回填视频音量滑杆时不再回调 listener */
     private var suppressVideoVolumeCallback = false
     private var resumeChoiceVisible = false
+    private var fileMismatchBannerActive = false
     private var speed = 1.0f
     /** v1.0：平板态。成员按钮只在"手机 + 全屏"出现（平板成员常列在右栏，P0-A4）。 */
     private var tablet = false
@@ -158,6 +165,9 @@ class PlayerControlOverlay @JvmOverloads constructor(
         gestureFeedback = findViewById(R.id.gestureFeedback)
         feedbackValue = findViewById(R.id.feedbackValue)
         feedbackLabel = findViewById(R.id.feedbackLabel)
+        fileMismatchBanner = findViewById(R.id.fileMismatchBanner)
+        fileMismatchBannerText = findViewById(R.id.fileMismatchBannerText)
+        fileMismatchChangeButton = findViewById(R.id.btnFileMismatchChange)
 
         btnBack.setOnClickListener {
             revealControls()
@@ -238,6 +248,17 @@ class PlayerControlOverlay @JvmOverloads constructor(
         })
         btnResumeReset.setOnClickListener { listener?.onResumeReset() }
         btnResumeFollow.setOnClickListener { listener?.onResumeFollow() }
+        fileMismatchChangeButton.setOnClickListener {
+            revealControls()
+            listener?.onChangeFile()
+        }
+        // 点横幅本身只把告警显到最前（不穿透到手势层误触播放/暂停），不改变任何同步状态。
+        fileMismatchBanner.setOnClickListener {
+            revealControls()
+            if (fileMismatchBannerText.text.isNotBlank()) {
+                android.widget.Toast.makeText(context, fileMismatchBannerText.text, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
         roomBadge.setOnClickListener {
             listener?.onCopyRoom()
         }
@@ -382,6 +403,22 @@ class PlayerControlOverlay @JvmOverloads constructor(
             scheduleAutoHide()
         }
     }
+
+    /**
+     * Issue #18：片源不一致拦截横幅。
+     * 横幅在控制器根布局里、不在显隐的 topBar/bottomBar 容器内，所以全屏 / 非全屏 / 控制层自动隐藏 /
+     * 锁屏时都保持可见；只要有成员不一致就显示，且不会随自动隐藏消失。
+     */
+    fun setFileMismatchBanner(visible: Boolean, title: String = "", detail: String = "") {
+        fileMismatchBannerActive = visible
+        fileMismatchBanner.visibility = if (visible) VISIBLE else GONE
+        if (visible) {
+            val heading = title.ifBlank { context.getString(R.string.file_mismatch_banner_title) }
+            fileMismatchBannerText.text = if (detail.isBlank()) heading else "$heading\n$detail"
+        }
+    }
+
+    fun isFileMismatchBannerVisible(): Boolean = fileMismatchBannerActive
 
     fun setSpeed(rate: Float) {
         speed = rate

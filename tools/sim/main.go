@@ -19,20 +19,44 @@ type Msg struct {
 	Type string `json:"type"`
 	Room string `json:"room,omitempty"`
 	// Action 仅 join 使用：create / join / 空（旧客户端兼容），见 docs/02-同步协议.md 4.1
-	Action     string  `json:"action,omitempty"`
-	Password   string  `json:"password,omitempty"`
-	Name       string  `json:"name,omitempty"`
-	Position   float64 `json:"position,omitempty"`
-	Rate       float64 `json:"rate,omitempty"`
-	State      string  `json:"state,omitempty"`
-	Operator   string  `json:"operator,omitempty"`
-	Error      string  `json:"error,omitempty"`
-	Created    bool    `json:"created,omitempty"`
-	VoiceUrl   string  `json:"voiceUrl,omitempty"`
-	VoiceToken string  `json:"voiceToken,omitempty"`
+	Action   string  `json:"action,omitempty"`
+	Password string  `json:"password,omitempty"`
+	Name     string  `json:"name,omitempty"`
+	Position float64 `json:"position,omitempty"`
+	Rate     float64 `json:"rate,omitempty"`
+	State    string  `json:"state,omitempty"`
+	Operator string  `json:"operator,omitempty"`
+	AnchorMs int64   `json:"anchorMs,omitempty"`
+	Error    string  `json:"error,omitempty"`
+	File     string  `json:"file,omitempty"`
+	Size     int64   `json:"size,omitempty"`
+	Duration float64 `json:"duration,omitempty"`
+	// FileHash 片源 Quick Hash（64 位小写十六进制），见 docs/02-同步协议.md
+	FileHash string `json:"fileHash,omitempty"`
+	// VerifyMode 校验模式：strict（默认）/ lenient
+	VerifyMode string `json:"verifyMode,omitempty"`
+	// Host 房主昵称
+	Host string `json:"host,omitempty"`
+	// 房间参考片源（房主首次上报的片源）
+	RefFile     string  `json:"refFile,omitempty"`
+	RefSize     int64   `json:"refSize,omitempty"`
+	RefDuration float64 `json:"refDuration,omitempty"`
+	RefHash     string  `json:"refHash,omitempty"`
+	// Code 机器可读错误码（如 FILE_MISMATCH、HOST_ONLY）
+	Code       string `json:"code,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	Created    bool   `json:"created,omitempty"`
+	VoiceUrl   string `json:"voiceUrl,omitempty"`
+	VoiceToken string `json:"voiceToken,omitempty"`
 	Members    []struct {
-		Name  string `json:"name"`
-		State string `json:"state"`
+		Name      string  `json:"name"`
+		State     string  `json:"state"`
+		File      string  `json:"file,omitempty"`
+		Duration  float64 `json:"duration,omitempty"`
+		Size      int64   `json:"size,omitempty"`
+		FileHash  string  `json:"fileHash,omitempty"`
+		FileMatch string  `json:"fileMatch,omitempty"`
+		IsHost    bool    `json:"isHost,omitempty"`
 	} `json:"members,omitempty"`
 }
 
@@ -89,8 +113,8 @@ func main() {
 		}
 		var m Msg
 		json.Unmarshal(data, &m)
-		log.Printf("A 收到: %s (room=%s state=%s pos=%.1f operator=%s members=%d created=%v err=%s) %s",
-			m.Type, m.Room, m.State, m.Position, m.Operator, len(m.Members), m.Created, m.Error,
+		log.Printf("A 收到: %s (room=%s state=%s pos=%.1f operator=%s host=%s verifyMode=%s members=%d created=%v code=%s err=%s) %s",
+			m.Type, m.Room, m.State, m.Position, m.Operator, m.Host, m.VerifyMode, len(m.Members), m.Created, m.Code, m.Error,
 			voiceSummary(m.VoiceUrl, m.VoiceToken, *verifySecret))
 	}
 }

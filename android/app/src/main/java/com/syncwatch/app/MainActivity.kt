@@ -51,6 +51,11 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -124,6 +129,12 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private lateinit var drawerPanel: View
     private lateinit var drawerSubtitle: TextView
     private lateinit var drawerMembersList: LinearLayout
+    private lateinit var panelVerifyModeRow: View
+    private lateinit var panelBtnVerifyStrict: TextView
+    private lateinit var panelBtnVerifyLenient: TextView
+    private lateinit var drawerVerifyModeRow: View
+    private lateinit var drawerBtnVerifyStrict: TextView
+    private lateinit var drawerBtnVerifyLenient: TextView
     private lateinit var drawerServerText: TextView
     private lateinit var btnExportLogDrawer: TextView
     private lateinit var btnCloseDrawer: ImageButton
@@ -160,6 +171,14 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private var fileName = ""
     private var fileSize = 0L
     private var fileInfoSent = false
+    // ---- Issue #18：片源 Quick Hash 缓存（选片后后台计算；播放器 READY 时若哈希未就绪先占位，就绪后补发） ----
+    private var fileHash = ""
+    private var hashPendingForUri: Uri? = null
+    private var hashJob: Job? = null
+    private var fileInfoAwaitingHash = false
+    private val sentFileInfoKeys = mutableSetOf<String>()
+    // 房间级片源校验状态（hello / members 下发）与成员片源一致性。
+    private var verifyState = RoomVerifyState()
     private var lastBuffering = false
     private var currentRoom = ""
     private var currentServer = ""
@@ -225,6 +244,8 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         fileSize = meta.second
         updateSelectedFileUi()
         clearFormError()
+        // Issue #18：选片即开始后台算 Quick Hash，尽量在进房/READY 前就绪。
+        startQuickHash(uri, meta.second)
     }
 
     private val micPermissionLauncher = registerForActivityResult(
@@ -438,6 +459,12 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         drawerPanel = findViewById(R.id.drawerPanel)
         drawerSubtitle = findViewById(R.id.drawerSubtitle)
         drawerMembersList = findViewById(R.id.drawerMembersList)
+        panelVerifyModeRow = findViewById(R.id.panelVerifyModeRow)
+        panelBtnVerifyStrict = findViewById(R.id.panelBtnVerifyStrict)
+        panelBtnVerifyLenient = findViewById(R.id.panelBtnVerifyLenient)
+        drawerVerifyModeRow = findViewById(R.id.drawerVerifyModeRow)
+        drawerBtnVerifyStrict = findViewById(R.id.drawerBtnVerifyStrict)
+        drawerBtnVerifyLenient = findViewById(R.id.drawerBtnVerifyLenient)
         drawerServerText = findViewById(R.id.drawerServerText)
         btnExportLogDrawer = findViewById(R.id.btnExportLogDrawer)
         btnCloseDrawer = findViewById(R.id.btnCloseDrawer)
@@ -466,6 +493,11 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         drawerScrim.setOnClickListener { closeMembersDrawer() }
         btnCopyRoom.setOnClickListener { copyRoomCode() }
         roomCodeText.setOnClickListener { copyRoomCode() }
+        // Issue #18：校验模式切换（仅房主可操作，非房主点击给提示）。
+        panelBtnVerifyStrict.setOnClickListener { requestVerifyMode("strict") }
+        panelBtnVerifyLenient.setOnClickListener { requestVerifyMode("lenient") }
+        drawerBtnVerifyStrict.setOnClickListener { requestVerifyMode("strict") }
+        drawerBtnVerifyLenient.setOnClickListener { requestVerifyMode("lenient") }
         // 语音音量统一收口到播放控制条的音量弹层（与视频音量同一面板），抽屉不再保留旧滑杆。
     }
 
@@ -612,8 +644,15 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         hasJoinedRoom = false
         heartbeatStarted = false
         fileInfoSent = false
+        fileInfoAwaitingHash = false
+        sentFileInfoKeys.clear()
+        verifyState = RoomVerifyState()
         lastBuffering = false
         resetVoiceState()
+        // Issue #18：若选片时的哈希计算尚未完成或失败，这里重新触发一次（同一 uri 且已有哈希则复用）。
+        if (hashPendingForUri != uri && fileHash.isEmpty()) {
+            startQuickHash(uri, fileSize)
+        }
 
         hideKeyboard()
         setupPlayer(uri)
@@ -656,6 +695,97 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         fileText.text = fileName
         fileMeta.text = if (fileSize > 0) "${formatFileSize(fileSize)} · 已选择" else "已选择 · 点击可更换"
         fileAction.text = "更换"
+    }
+
+    /**
+     * Issue #18：在 Dispatchers.IO 上计算片源 Quick Hash（与 server computeQuickHash 同算法）。
+     * 结果写回 fileHash；若上报 fileInfo 时占位等待中，就绪后补发完整 fileInfo。
+     * 读取失败（哈希为空）也照样补发，确保不会卡住上报。
+     */
+    private fun startQuickHash(uri: Uri, fallbackSize: Long) {
+        fileHash = ""
+        hashPendingForUri = uri
+        hashJob?.cancel()
+        val resolver = applicationContext.contentResolver
+        hashJob = lifecycleScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    VideoQuickHash.compute(resolver, uri, fallbackSize)
+                }
+            } catch (e: Exception) {
+                diagnostics.event("hash", "computed failed uri=${uri.scheme} err=${e.message ?: "unknown"}")
+                null
+            }
+            if (fileUri != uri) return@launch
+            hashPendingForUri = null
+            if (result != null) {
+                fileHash = result.first
+                fileSize = result.second
+                diagnostics.event("hash", "computed size=${result.second} hash=${result.first.take(12)}…")
+                fileInfoAwaitingHash = true
+                updateSelectedFileUi()
+            } else {
+                fileInfoAwaitingHash = true
+                diagnostics.event("hash", "computed empty (fallback to empty hash)")
+            }
+            sendFileInfoIfReady(forceResend = false)
+        }
+    }
+
+    private fun fileInfoKey(name: String, size: Long, hash: String): String = "$name|$size|$hash"
+
+    /**
+     * 上报 fileInfo：需要 duration（播放器 READY）与 hash 都就绪。
+     * 若哈希仍在校验中，先不报，等 [startQuickHash] 回调后补发；哈希失败则用空哈希上报不阻塞。
+     */
+    private fun sendFileInfoIfReady(forceResend: Boolean) {
+        val e = engine ?: return
+        if (!playerInitialized) return
+        val duration = player.duration / 1000.0
+        if (duration <= 0.0) return
+        val stillComputing = hashPendingForUri != null
+        if (stillComputing && !fileInfoAwaitingHash) return
+        val key = fileInfoKey(fileName, fileSize, fileHash)
+        if (!forceResend && key in sentFileInfoKeys) return
+        sentFileInfoKeys.add(key)
+        fileInfoSent = true
+        e.sendFileInfo(fileName, duration, fileSize, fileHash)
+    }
+
+    private fun requestVerifyMode(mode: String) {
+        val myName = etName.text.toString().trim()
+        val e = engine
+        if (e == null || !roomConnected) {
+            showNotice("连接房间后才能修改校验模式")
+            return
+        }
+        if (verifyState.host != myName || myName.isEmpty()) {
+            showNotice(getString(R.string.verify_mode_host_only_hint))
+            return
+        }
+        if (verifyState.verifyMode == mode) return
+        e.sendRoomConfig(mode)
+    }
+
+    /** 把房间级校验状态渲染到两个面板的切换条上（仅房主可点，非房主置灰）。 */
+    private fun renderVerifyModeToggles() {
+        val myName = etName.text.toString().trim()
+        val isHost = verifyState.host.isNotEmpty() && verifyState.host == myName
+        val lenient = verifyState.verifyMode == "lenient"
+        fun style(strictBtn: TextView, lenientBtn: TextView) {
+            strictBtn.background = ContextCompat.getDrawable(this, if (!lenient) R.drawable.bg_segment_selected else R.drawable.bg_segment_unselected)
+            lenientBtn.background = ContextCompat.getDrawable(this, if (lenient) R.drawable.bg_segment_selected else R.drawable.bg_segment_unselected)
+            strictBtn.setTextColor(getColor(if (!lenient) R.color.text_primary else R.color.text_secondary))
+            lenientBtn.setTextColor(getColor(if (lenient) R.color.text_primary else R.color.text_secondary))
+            strictBtn.isEnabled = isHost
+            lenientBtn.isEnabled = isHost
+            strictBtn.alpha = if (isHost) 1f else 0.55f
+            lenientBtn.alpha = if (isHost) 1f else 0.55f
+        }
+        style(panelBtnVerifyStrict, panelBtnVerifyLenient)
+        style(drawerBtnVerifyStrict, drawerBtnVerifyLenient)
+        panelVerifyModeRow.visibility = if (roomConnected) View.VISIBLE else View.GONE
+        drawerVerifyModeRow.visibility = if (roomConnected) View.VISIBLE else View.GONE
     }
 
     private fun queryFileMeta(uri: Uri): Pair<String, Long> {
@@ -863,9 +993,9 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
             }
             if (playbackState == Player.STATE_READY) {
                 engine?.onPlayerReady()
-                if (!fileInfoSent && player.duration > 0) {
-                    fileInfoSent = true
-                    engine?.sendFileInfo(fileName, player.duration / 1000.0)
+                if (player.duration > 0) {
+                    // Issue #18：携带 size / fileHash 上报；哈希仍在算时先挂起，就绪后补发。
+                    sendFileInfoIfReady(forceResend = false)
                 }
                 updatePlaybackStateUi()
             }
@@ -1037,6 +1167,73 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     override fun onMembers(members: List<MemberInfo>) {
         this.members = members
         renderMembers()
+        renderFileMismatchBanner()
+        renderVerifyModeToggles()
+    }
+
+    /**
+     * Issue #18：hello / members 携带房主、校验模式、参考片源与成员一致性。
+     * 这里只更新本地状态并刷新 UI；真正的拦截判定在 SyncEngine 内完成。
+     */
+    override fun onVerifyStateChanged(state: RoomVerifyState, members: List<MemberInfo>) {
+        verifyState = state
+        this.members = members
+        renderVerifyModeToggles()
+        renderFileMismatchBanner()
+    }
+
+    /**
+     * Issue #18：本机播放 / 跟随远端播放被片源校验拦截，或服务端自动暂停 / 拦截 play 时回调。
+     * 强制暂停并明确提示；横幅由 [renderFileMismatchBanner] 持续展示。
+     */
+    override fun onFileMismatchBlocked(reason: String) {
+        diagnostics.event("file", "blocked: $reason")
+        if (playerInitialized && player.playWhenReady) {
+            player.playWhenReady = false
+        }
+        updatePlaybackStateUi()
+        renderFileMismatchBanner()
+        mainHandler.removeCallbacks(noticeHide)
+        noticePill.animate().cancel()
+        noticePill.text = reason
+        noticePill.setTextColor(getColor(R.color.error))
+        noticePill.visibility = View.VISIBLE
+        noticePill.alpha = 0f
+        noticePill.animate().alpha(1f).setDuration(120L).start()
+        mainHandler.postDelayed(noticeHide, 3_500L)
+    }
+
+    /** Issue #18：片源不一致横幅（位于 PlayerControlOverlay 内、非全屏 / 全屏都始终可见）。 */
+    private fun renderFileMismatchBanner() {
+        if (!::playerControl.isInitialized) return
+        val e = engine ?: return run {
+            playerControl.setFileMismatchBanner(false)
+        }
+        val blocked = e.isPlayBlockedByFileMismatch()
+        if (!blocked) {
+            playerControl.setFileMismatchBanner(false)
+            return
+        }
+        val bad = e.mismatchedMembers()
+        val names = bad.joinToString("、") { m ->
+            val tag = when (m.fileMatch) {
+                "pending" -> "待校验"
+                else -> "不一致"
+            }
+            "${m.name}($tag)"
+        }
+        val refPart = if (verifyState.refFile.isNotBlank()) {
+            "参考片源：${verifyState.refFile}"
+        } else {
+            "参考片源已建立"
+        }
+        val detail = buildString {
+            append("校验模式：").append(verifyState.verifyModeLabel())
+            append(" · ").append(refPart)
+            if (names.isNotBlank()) append("\n").append(names)
+        }
+        val title = getString(R.string.file_mismatch_banner_title)
+        playerControl.setFileMismatchBanner(true, title, detail)
     }
 
     override fun onNotice(text: String) {
@@ -1308,10 +1505,34 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         if (player.playWhenReady) {
             player.pause()
         } else {
+            // Issue #18：有成员片源不一致 / 待校验时拦截起播（保持暂停并提示，不发 play）。
+            val engine = this.engine
+            if (engine != null && engine.isPlayBlockedByFileMismatch()) {
+                val reason = engine.playBlockReason() ?: getString(R.string.file_mismatch_banner_title)
+                if (player.isPlaying) player.pause()
+                updatePlaybackStateUi()
+                renderFileMismatchBanner()
+                onFileMismatchBlocked(reason)
+                mainHandler.post { renderMembers() }
+                return
+            }
             if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
             player.play()
         }
         updatePlaybackStateUi()
+    }
+
+    /** Issue #18：横幅上的「更换片源」——回到首页重新选择（先征求确认，避免误触）。
+     *  选择后同一 uri 的哈希会重新计算并在新房间上报。 */
+    override fun onChangeFile() {
+        showSyncDialog(
+            title = "更换片源",
+            message = "房间里每个人都需要使用同一份片源。更换后将离开当前房间并回到首页重新选择视频。",
+            positiveText = "更换",
+            negativeText = "继续观看",
+            positiveColorRes = R.color.brand_light,
+            onPositive = { leaveRoom() }
+        )
     }
 
     override fun onSeekRelative(deltaSeconds: Int) {
@@ -1620,6 +1841,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         playerControl.setPanelOpen(true)
         updateDrawerWidth(playerScreen.width.coerceAtLeast(dp(320)))
         renderMembers()
+        renderVerifyModeToggles()
         membersDrawer.visibility = View.VISIBLE
         membersDrawer.alpha = 0f
         drawerPanel.translationX = dp(36).toFloat()
@@ -1692,8 +1914,24 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
             drawerMembersList.addView(buildMemberRow(member))
         }
 
+        // Issue #18：房间级换源判定（有参考片源时，任一成员不是 ok 就提示 + 横幅）；
+        // 另保留旧版"时长差异"提示（无参考片源时的兼容提示）。
+        val blocked = engine?.isPlayBlockedByFileMismatch() == true
         val durations = members.map { it.duration }.filter { it > 0.0 }
-        if (durations.size >= 2 && (durations.max() - durations.min()) > 2.0) {
+        if (blocked) {
+            val bad = engine?.mismatchedMembers().orEmpty()
+            val parts = bad.joinToString("、") { m ->
+                val tag = when (m.fileMatch) {
+                    "pending" -> "待校验"
+                    else -> "不一致"
+                }
+                "${m.name}($tag)"
+            }
+            val refLine = if (verifyState.refFile.isNotBlank()) "参考片源：${verifyState.refFile}" else "参考片源已建立"
+            fileWarningText.text = "片源校验未通过，已暂停播放（当前模式：${verifyState.verifyModeLabel()}）\n" +
+                "$refLine\n$parts"
+            fileWarningText.visibility = View.VISIBLE
+        } else if (durations.size >= 2 && (durations.max() - durations.min()) > 2.0) {
             val detail = members
                 .filter { it.duration > 0.0 }
                 .joinToString(" · ") { "${it.name} ${formatDurationSeconds(it.duration)}" }
@@ -1702,10 +1940,17 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         } else {
             fileWarningText.visibility = View.GONE
         }
+        renderFileMismatchBanner()
+        renderVerifyModeToggles()
         applyTabletChrome()
     }
 
+    /**
+     * Issue #18：成员行 = 状态点 + 房主徽标 + 昵称（你）+ 片源文件名 + 一致性（✓ 一致 / ✗ 不一致 / … 待校验）+ 时长。
+     * 面板与全屏抽屉共用同一实现。
+     */
     private fun buildMemberRow(member: MemberInfo): View {
+        val myName = etName.text.toString().trim()
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
@@ -1723,8 +1968,24 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         }
         row.addView(dot)
 
+        val host = member.isHost || (verifyState.host.isNotEmpty() && verifyState.host == member.name)
+        if (host) {
+            val badge = TextView(this).apply {
+                text = getString(R.string.verify_host_badge)
+                setTextColor(getColor(R.color.brand_light))
+                textSize = 10f
+                setBackgroundResource(R.drawable.bg_pill)
+                setPadding(dp(6), dp(2), dp(6), dp(2))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = dp(8) }
+            }
+            row.addView(badge)
+        }
+
         val name = TextView(this).apply {
-            text = member.name + if (member.name == etName.text.toString().trim()) "（你）" else ""
+            text = member.name + if (member.name == myName) "（你）" else ""
             setTextColor(getColor(R.color.text_primary))
             textSize = 15f
             maxLines = 1
@@ -1733,6 +1994,43 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
                 .apply { marginStart = dp(10) }
         }
         row.addView(name)
+
+        // Issue #18：片源文件名与一致性状态（有参考片源后才展示一致性）。
+        val match = member.fileMatch
+        val showMatch = match.isNotEmpty() && (verifyState.hasReference() || engine?.hasReferenceFile() == true)
+        if (member.file.isNotBlank() || showMatch) {
+            val meta = member.file.substringAfterLast('/').substringAfterLast('\\')
+            val metaParts = ArrayList<String>()
+            if (meta.isNotBlank()) metaParts.add(meta)
+            if (showMatch) {
+                metaParts.add(
+                    when (match) {
+                        "ok" -> getString(R.string.verify_match_ok)
+                        "mismatch" -> getString(R.string.verify_match_mismatch)
+                        else -> getString(R.string.verify_match_pending)
+                    }
+                )
+            }
+            val metaView = TextView(this).apply {
+                text = metaParts.joinToString(" · ")
+                setTextColor(
+                    getColor(
+                        when {
+                            !showMatch -> R.color.text_hint
+                            match == "ok" -> R.color.success
+                            match == "mismatch" -> R.color.error
+                            else -> R.color.warning
+                        }
+                    )
+                )
+                textSize = 11f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(dp(110), LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { marginEnd = dp(8) }
+            }
+            row.addView(metaView)
+        }
 
         if (member.duration > 0.0) {
             val duration = TextView(this).apply {
@@ -1986,6 +2284,10 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         diagnostics.setContext(room = "")
         playerControl.setLocked(false)
         playerControl.resetTransientUi()
+        playerControl.setFileMismatchBanner(false)
+        verifyState = RoomVerifyState()
+        members = emptyList()
+        hashJob?.cancel()
         lockOverlay.visibility = View.GONE
         membersDrawer.visibility = View.GONE
         isDrawerOpen = false
@@ -2176,6 +2478,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         fileName = f.name
         fileSize = f.length()
         updateSelectedFileUi()
+        startQuickHash(Uri.fromFile(f), fileSize)
         debugAutoplay = intent?.getBooleanExtra("autoplay", false) == true
         if (intent?.getBooleanExtra("autojoin", false) == true) {
             fileCard.post { tryJoin() }

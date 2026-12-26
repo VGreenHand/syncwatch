@@ -46,6 +46,12 @@ class SyncEngine(
 
         // hello 同时带 voiceUrl 与 voiceToken 时才回调；用于 fork 的语音扩展。
         fun onVoiceConfig(voiceUrl: String, voiceToken: String) {}
+
+        // ---- Issue #18 片源一致性 ----
+        /** hello / members 携带房主、校验模式、参考片源与成员一致性时回调。 */
+        fun onVerifyStateChanged(state: RoomVerifyState, members: List<MemberInfo>) {}
+        /** 本地播放或跟随远端播放被片源校验拦截时回调（reason 面向用户）。 */
+        fun onFileMismatchBlocked(reason: String) {}
     }
 
     companion object {
@@ -99,6 +105,17 @@ class SyncEngine(
     private var lastSentMemberState = ""
     private fun suppress(ms: Long) { suppressUntil = System.currentTimeMillis() + ms }
     private fun suppressed() = System.currentTimeMillis() < suppressUntil
+
+    // ---- Issue #18：最近一次上报的片源信息（重连后 replay 完整 fileInfo，服务端据此恢复参考/一致性） ----
+    private var lastFileName = ""
+    private var lastFileSize = 0L
+    private var lastFileDuration = 0.0
+    private var lastFileHash = ""
+    private var fileInfoPending = false
+
+    // 最近一次 hello / members 下发的房间级片源校验状态与成员列表。
+    @Volatile private var verifyState = RoomVerifyState()
+    @Volatile private var latestMembers: List<MemberInfo> = emptyList()
 
     private val hb = object : Runnable {
         override fun run() {
@@ -219,7 +236,15 @@ class SyncEngine(
                     listener.onVoiceConfig(voiceUrl, voiceToken)
                 }
                 listener.onConnected(roomCode, m.optBoolean("created", false))
-                listener.onMembers(Protocol.parseMembers(m.optJSONArray("members")))
+                val members = Protocol.parseMembers(m.optJSONArray("members"))
+                val vs = Protocol.parseRoomVerifyState(m)
+                verifyState = vs
+                latestMembers = members
+                listener.onMembers(members)
+                listener.onVerifyStateChanged(vs, members)
+                // Issue #18：重连后 replay 最近一次 fileInfo（含 size / fileHash），
+                // 否则服务端丢掉本机哈希，严格校验会把本机判成不一致。
+                replayFileInfoIfPending()
             }
             "sync" -> {
                 Log.i(TAG, "recv sync state=${m.optString("state")} pos=${m.optDouble("position")} op=${m.optString("operator")} local=$roomState")
@@ -233,6 +258,7 @@ class SyncEngine(
                 val state = m.optString("state")
                 val rate = m.optDouble("rate", 1.0).toFloat()
                 var pos = m.optDouble("position", 0.0)
+                val reason = m.optString("reason")
                 if (syncSuspended) {
                     rememberSnapshot(state, sanitizeSnapshotPos(pos), rate)
                     roomState = state
@@ -260,6 +286,20 @@ class SyncEngine(
                 roomState = state
                 pendingStart = false
                 suppress(400)
+                // Issue #18：服务端因片源不一致自动暂停（sync{state:"paused", reason:"fileMismatch"}）。
+                if (reason == "fileMismatch") {
+                    if (needSeek) player.seekTo(pos)
+                    player.pause(pos)
+                    listener.onFileMismatchBlocked(playBlockReason() ?: "片源校验未通过，已暂停播放")
+                    return
+                }
+                // Issue #18：自身片源不一致时绝不跟随远端 playing（保持暂停并提示）。
+                if (state == "playing" && isSelfFileMismatched()) {
+                    if (needSeek) player.seekTo(pos)
+                    player.pause(pos)
+                    listener.onFileMismatchBlocked(playBlockReason() ?: "你的片源与房间不一致，无法跟随播放")
+                    return
+                }
                 if (needSeek) player.seekTo(pos)
                 if (state == "playing") player.play(pos, rate) else player.pause(pos)
                 // 服务端 seek 防抖定时器会把最终位置再广播一次（operator 仍是发起者）。
@@ -288,7 +328,14 @@ class SyncEngine(
                 player.seekTo(pos)
                 listener.onNotice("服务器纠偏 → ${fmt(pos)}")
             }
-            "members" -> listener.onMembers(Protocol.parseMembers(m.optJSONArray("members")))
+            "members" -> {
+                val members = Protocol.parseMembers(m.optJSONArray("members"))
+                val vs = Protocol.parseRoomVerifyState(m)
+                verifyState = vs
+                latestMembers = members
+                listener.onMembers(members)
+                listener.onVerifyStateChanged(vs, members)
+            }
             "join" -> {
                 val name = m.optString("name")
                 diagnostics.event("signaling", "recv join name=$name")
@@ -308,8 +355,25 @@ class SyncEngine(
                 close()
             }
             "error" -> {
-                diagnostics.event("signaling", "recv error: ${m.optString("error")}")
-                listener.onNotice("服务器: ${m.optString("error")}")
+                val code = m.optString("code")
+                val errText = m.optString("error")
+                diagnostics.event("signaling", "recv error: code=$code text=$errText")
+                // Issue #18：片源校验拦住播放 / 播放中被自动暂停 → 本机弹回暂停并提示。
+                if (code == "FILE_MISMATCH") {
+                    suppress(500)
+                    if (!syncSuspended && !awaitingResumeChoice) {
+                        player.pause(player.currentPos())
+                    }
+                    roomState = "paused"
+                    pendingStart = false
+                    listener.onFileMismatchBlocked(errText.ifBlank { playBlockReason() ?: "片源校验未通过，无法播放" })
+                    return
+                }
+                if (code == "HOST_ONLY") {
+                    listener.onNotice(errText.ifBlank { "只有房主可以修改校验模式" })
+                    return
+                }
+                listener.onNotice("服务器: $errText")
             }
         }
     }
@@ -324,6 +388,16 @@ class SyncEngine(
                 "hello=${helloReceived.get()} suppress=${suppressed()} roomState=$roomState"
         )
         if (syncSuspended || awaitingResumeChoice) return
+        // Issue #18 房间级播放拦截：有参考片源且任一在线成员不是 ok → 不发 play，保持暂停并告警。
+        if (isPlayBlockedByFileMismatch()) {
+            val reason = playBlockReason() ?: "片源校验未通过，无法播放"
+            Log.i(TAG, "onLocalPlay blocked by file mismatch: $reason")
+            diagnostics.event("playback", "local play blocked by file mismatch")
+            suppress(500)
+            player.pause(player.currentPos())
+            listener.onFileMismatchBlocked(reason)
+            return
+        }
         alignPending = false
         pendingStart = false
         if (!helloReceived.get() || suppressed()) return
@@ -578,8 +652,77 @@ class SyncEngine(
         sendMemberState("paused")
     }
 
-    fun sendFileInfo(name: String, duration: Double) {
-        send(Protocol.fileInfo(name, duration))
+    fun sendFileInfo(name: String, duration: Double, size: Long = 0L, fileHash: String = "") {
+        lastFileName = name
+        lastFileSize = size
+        lastFileDuration = duration
+        lastFileHash = fileHash
+        fileInfoPending = true
+        send(Protocol.fileInfo(name, duration, size, fileHash))
+    }
+
+    /** Issue #18：仅房主可发送；非房主由服务端回 error{code:"HOST_ONLY"}。 */
+    fun sendRoomConfig(verifyMode: String) {
+        Log.i(TAG, "sendRoomConfig verifyMode=$verifyMode")
+        send(Protocol.roomConfig(verifyMode))
+    }
+
+    /**
+     * Issue #18：重连时把最近一次 fileInfo 原样 replay（服务端按同一文件更新，
+     * 不会触发"文件变化清空哈希"）。还没有上报过任何片源信息时什么都不发。
+     */
+    private fun replayFileInfoIfPending() {
+        if (!fileInfoPending) return
+        Log.i(TAG, "replay fileInfo file=$lastFileName duration=$lastFileDuration size=$lastFileSize hashLen=${lastFileHash.length}")
+        diagnostics.event("signaling", "replay fileInfo file=$lastFileName size=$lastFileSize hashLen=${lastFileHash.length}")
+        send(Protocol.fileInfo(lastFileName, lastFileDuration, lastFileSize, lastFileHash))
+    }
+
+    fun currentVerifyState(): RoomVerifyState = verifyState
+
+    fun currentMembers(): List<MemberInfo> = latestMembers
+
+    /** 房间是否已具备可校验的参考片源（refHash 非空或 refDuration > 0）。 */
+    fun hasReferenceFile(): Boolean = verifyState.hasReference()
+
+    /**
+     * Issue #18 房间级拦截：房间有参考片源时，只要有任意在线成员 fileMatch != "ok"
+     * （含 pending —— 与服务端 play 拦截口径一致），本机就不允许发起播放。
+     */
+    fun isPlayBlockedByFileMismatch(): Boolean {
+        val vs = verifyState
+        if (!vs.readyForPlay()) return false
+        return latestMembers.any { !isMatchOk(it) }
+    }
+
+    /** 本机成员是否片源不一致（用于拒绝跟随远端 playing）。 */
+    fun isSelfFileMismatched(): Boolean {
+        val vs = verifyState
+        if (!vs.readyForPlay()) return false
+        val self = latestMembers.firstOrNull { it.name == playerName } ?: return false
+        return !isMatchOk(self)
+    }
+
+    private fun isMatchOk(m: MemberInfo): Boolean = m.fileMatch.equals("ok", ignoreCase = true)
+
+    /** 不一致 / 待校验成员列表（用于 UI 提醒与拦截文案）。 */
+    fun mismatchedMembers(): List<MemberInfo> {
+        if (!verifyState.readyForPlay()) return emptyList()
+        return latestMembers.filter { !isMatchOk(it) }
+    }
+
+    /** 面向用户的拦截原因（null 表示未被拦截）。 */
+    fun playBlockReason(): String? {
+        if (!isPlayBlockedByFileMismatch()) return null
+        val vs = verifyState
+        val bad = mismatchedMembers()
+        val detail = bad.joinToString("、") { m ->
+            val tag = if (m.fileMatch.equals("pending", ignoreCase = true)) "待校验" else "不一致"
+            "${m.name}($tag)"
+        }
+        val suffix = if (isSelfFileMismatched()) "；你的片源与房间不一致，请更换为同一片源" else ""
+        return "片源校验未通过，无法播放（当前模式：${vs.verifyModeLabel()}）；" +
+            "以下成员片源不一致或尚未上报：$detail$suffix"
     }
 
     /** 立刻同步成员状态（有变化才发），避免界面要等下一次心跳才更新 */

@@ -135,3 +135,43 @@ func printQuit() {
 	fmt.Println(dim(strings.Repeat("-", 50)))
 	fmt.Println()
 }
+
+// printMemberList 打印成员列表（Issue #18）：房主徽标 + 每位成员的片源一致性状态。
+// fileMatch: "ok" → 一致（绿）、"mismatch" → 不一致（红）、其它 → 待校验（黄）。
+func printMemberList(ms []MemberInfo, verifyMode string) {
+	if len(ms) == 0 {
+		return
+	}
+	modeText := "严格校验"
+	if strings.EqualFold(verifyMode, "lenient") {
+		modeText = "仅校验时长"
+	}
+	fmt.Printf("%s 校验模式：%s\n", cyan("[校验]"), bold(modeText))
+	for _, m := range ms {
+		badge := ""
+		if m.IsHost {
+			badge = yellow("[房主]")
+		}
+		match := fileMatchLabel(m.FileMatch)
+		colored := match
+		switch m.FileMatch {
+		case "ok":
+			colored = green(match)
+		case "mismatch":
+			colored = red(match)
+		default:
+			colored = yellow(match)
+		}
+		fmt.Printf("  - %s %s 状态:%s 片源:%s\n", bold(m.Name), badge, m.State, colored)
+	}
+}
+
+// printFileMismatchWarning 在房间级片源校验未通过时打印醒目警告（红框 + 成员 + 模式）。
+func printFileMismatchWarning(detail string) {
+	line := strings.Repeat("!", 50)
+	fmt.Println()
+	fmt.Println(red(line))
+	fmt.Println(red("  [片源不一致] " + detail))
+	fmt.Println(red("  所有在线成员的片源校验通过后才能播放（请房主确认模式或换片源）。"))
+	fmt.Println(red(line))
+}

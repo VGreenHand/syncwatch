@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net"
@@ -41,19 +42,35 @@ type Msg struct {
 	//   "create" 创建房间（房间已存在则 joinError；room 为空则服务器随机生成 6 位码）
 	//   "join"   加入已存在的房间（不存在则 joinError，绝不自动新建）
 	//   ""       旧客户端 / 自动重连：不存在则新建，存在则加入
-	Action   string       `json:"action,omitempty"`
-	Password string       `json:"password,omitempty"`
-	Name     string       `json:"name,omitempty"`
-	Position float64      `json:"position,omitempty"`
-	Rate     float64      `json:"rate,omitempty"`
-	State    string       `json:"state,omitempty"`
-	Operator string       `json:"operator,omitempty"`
-	AnchorMs int64        `json:"anchorMs,omitempty"`
-	Error    string       `json:"error,omitempty"`
-	File     string       `json:"file,omitempty"`
-	Size     int64        `json:"size,omitempty"`
-	Duration float64      `json:"duration,omitempty"`
-	Members  []MemberInfo `json:"members,omitempty"`
+	Action   string  `json:"action,omitempty"`
+	Password string  `json:"password,omitempty"`
+	Name     string  `json:"name,omitempty"`
+	Position float64 `json:"position,omitempty"`
+	Rate     float64 `json:"rate,omitempty"`
+	State    string  `json:"state,omitempty"`
+	Operator string  `json:"operator,omitempty"`
+	AnchorMs int64   `json:"anchorMs,omitempty"`
+	Error    string  `json:"error,omitempty"`
+	File     string  `json:"file,omitempty"`
+	Size     int64   `json:"size,omitempty"`
+	Duration float64 `json:"duration,omitempty"`
+	// 以下为 Issue #18 片源一致性字段（与服务端 Msg 完全对齐）。
+	// FileHash 片源 Quick Hash（64 位小写十六进制）。
+	FileHash string `json:"fileHash,omitempty"`
+	// VerifyMode 片源校验模式："strict"（默认）或 "lenient"，仅 join/roomConfig 使用。
+	VerifyMode string `json:"verifyMode,omitempty"`
+	// Host 当前房主昵称；随 hello / members 下发。
+	Host string `json:"host,omitempty"`
+	// 房间参考片源（房主首次上报的片源），随 hello / members 下发。
+	RefFile     string  `json:"refFile,omitempty"`
+	RefSize     int64   `json:"refSize,omitempty"`
+	RefDuration float64 `json:"refDuration,omitempty"`
+	RefHash     string  `json:"refHash,omitempty"`
+	// Code 机器可读错误码（"FILE_MISMATCH"、"HOST_ONLY" 等）。
+	Code string `json:"code,omitempty"`
+	// Reason 仅 sync 携带："fileMismatch" 表示片源不一致触发的自动暂停/拦截回弹。
+	Reason  string       `json:"reason,omitempty"`
+	Members []MemberInfo `json:"members,omitempty"`
 	// Created 仅 hello 携带：true=本次新建了房间，false=加入了已存在的房间
 	Created bool `json:"created,omitempty"`
 }
@@ -106,8 +123,21 @@ type MemberInfo struct {
 	State    string  `json:"state"`
 	File     string  `json:"file,omitempty"`
 	Duration float64 `json:"duration,omitempty"`
-	Online   bool    `json:"online"`
+	Size     int64   `json:"size,omitempty"`
+	FileHash string  `json:"fileHash,omitempty"`
+	// FileMatch 片源一致性："ok" / "mismatch" / "pending"（Issue #18）。
+	FileMatch string `json:"fileMatch,omitempty"`
+	IsHost    bool   `json:"isHost,omitempty"`
+	Online    bool   `json:"online"`
 }
+
+// 片源校验模式与错误码常量（与 server/main.go 保持一致）。
+const (
+	VerifyModeStrict  = "strict"
+	VerifyModeLenient = "lenient"
+	CodeFileMismatch  = "FILE_MISMATCH"
+	CodeHostOnly      = "HOST_ONLY"
+)
 
 // ---------- mpv IPC ----------
 
@@ -147,6 +177,8 @@ func (c *MpvClient) readLoop() {
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
 		var ev mpvEvent
+		// mpv 对 get_property 的响应顶层是 "error":"success"（字符串），
+		// 而 mpvEvent.Error 是 string，所以这里能正常解出 RequestID。
 		if err := json.Unmarshal(sc.Bytes(), &ev); err != nil {
 			continue
 		}
@@ -290,7 +322,7 @@ var (
 	// requestedRoom 是用户启动时填的房间名（空 = 想新建房间），用于房间横幅提示。
 	requestedRoom string
 	// joined 表示已经成功收到过服务器 hello（重连时据此判断是"重连"还是"首次进房"）。
-	joined atomic.Bool
+	joined   atomic.Bool
 	filePath string
 
 	// 收到 hello 前忽略本地事件（避免 mpv 初始 --pause 触发误广播）
@@ -325,7 +357,229 @@ var (
 
 	// 上次上报过的成员状态，没变化就不重复发（否则每 5 秒刷一次屏）
 	lastMemberState atomic.Value // string
+
+	// ---------- Issue #18：片源一致性状态 ----------
+	// 本地片源 Quick Hash 与大小（启动时计算一次；失败时为空串，视为未上报）。
+	localFileSize atomic.Int64
+	localFileHash atomic.Value // string
+
+	// 最近一次已发送的 fileInfo 内容，内容未变不重复上报。
+	fileInfoMu      sync.Mutex
+	lastFileInfo    fileInfoSnapshot
+	hasLastFileInfo bool
+
+	// 房间级校验状态（由 hello / members 更新，由 verifyMu 保护）。
+	verifyMu sync.RWMutex
+	// roomHost 当前房主昵称。
+	roomHost string
+	// verifyMode 当前校验模式："strict"（默认）/ "lenient"。
+	verifyMode string
+	// refFile / refHash / refDuration / refSize 房间参考片源（是否已建立参考）。
+	refFile     string
+	refHash     string
+	refDuration float64
+	refSize     int64
+	// myFileMatch 自己在该房间中的 fileMatch："ok" / "mismatch" / "pending"（未上报时默认 pending）。
+	myFileMatch string
+	// mismatchedNames 在线成员中 fileMatch != "ok" 的昵称列表。
+	mismatchedNames []string
 )
+
+// fileInfoSnapshot 记录上次发送的 fileInfo 内容，用于避免重复发送。
+type fileInfoSnapshot struct {
+	File     string
+	Size     int64
+	Duration float64
+	FileHash string
+}
+
+// verifyStateSnapshot 是一份校验状态快照（读锁内拷贝，供判断/展示使用）。
+type verifyStateSnapshot struct {
+	RoomHost        string
+	VerifyMode      string
+	RefFile         string
+	RefHash         string
+	RefDuration     float64
+	RefSize         int64
+	MyFileMatch     string
+	MismatchedNames []string
+}
+
+// hasRef 房间是否已建立参考片源：参考有哈希或有时长（与服务端 refReadyForPlay 口径一致）。
+// 客户端在 play 拦截判定时也要求参考"可用于校验"：refHash != "" || refDuration > 0。
+func (s verifyStateSnapshot) hasRef() bool {
+	return s.RefHash != "" || s.RefDuration > 0
+}
+
+// roomHasMismatch 房间已建立参考，且存在 fileMatch != "ok" 的在线成员 → 应拦截本地播放。
+func (s verifyStateSnapshot) blocksPlay() bool {
+	return s.hasRef() && len(s.MismatchedNames) > 0
+}
+
+// verifyModeLabel 校验模式的中文名（与服务端 verifyModeLabel 文案一致）。
+func verifyModeLabel(mode string) string {
+	if strings.EqualFold(mode, VerifyModeLenient) {
+		return "仅校验时长"
+	}
+	return "严格校验"
+}
+
+// normalizeVerifyMode 规范化校验模式：空 → "strict"；"strict"/"lenient" 原样；其它非法返回空串。
+func normalizeVerifyMode(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return VerifyModeStrict
+	}
+	if s == VerifyModeStrict || s == VerifyModeLenient {
+		return s
+	}
+	return ""
+}
+
+// fileMatchLabel 给成员列表展示的片源一致性标签。
+func fileMatchLabel(match string) string {
+	switch match {
+	case "ok":
+		return "一致"
+	case "mismatch":
+		return "不一致"
+	default:
+		return "待校验"
+	}
+}
+
+// getVerifyState 读取当前校验状态快照。
+func getVerifyState() verifyStateSnapshot {
+	verifyMu.RLock()
+	defer verifyMu.RUnlock()
+	s := verifyStateSnapshot{
+		RoomHost:    roomHost,
+		VerifyMode:  verifyMode,
+		RefFile:     refFile,
+		RefHash:     refHash,
+		RefDuration: refDuration,
+		RefSize:     refSize,
+		MyFileMatch: myFileMatch,
+	}
+	if len(mismatchedNames) > 0 {
+		s.MismatchedNames = append([]string(nil), mismatchedNames...)
+	}
+	return s
+}
+
+// isRoomHost 自己当前是否是房主。
+func isRoomHost() bool {
+	return getVerifyState().RoomHost == myName && myName != ""
+}
+
+// onlineMismatched 根据成员列表计算 fileMatch != "ok" 的在线成员昵称（保持列表顺序）。
+func onlineMismatched(ms []MemberInfo) []string {
+	var bad []string
+	for _, m := range ms {
+		if !m.Online {
+			continue
+		}
+		if m.FileMatch != "ok" {
+			bad = append(bad, m.Name)
+		}
+	}
+	return bad
+}
+
+// findSelfMatch 在成员列表中找自己：返回 (fileMatch, 是否找到)。
+func findSelfMatch(ms []MemberInfo) (string, bool) {
+	for _, m := range ms {
+		if m.Name == myName {
+			return m.FileMatch, true
+		}
+	}
+	return "", false
+}
+
+// updateVerifyStateFromMsg 用 hello / members 消息更新房间级校验状态（Issue #18）。
+// 只更新消息里实际携带的字段：host/verifyMode/ref* 允许为空（旧房间/旧服务端不携带）。
+func updateVerifyStateFromMsg(m Msg) verifyStateSnapshot {
+	verifyMu.Lock()
+	if m.Host != "" {
+		roomHost = m.Host
+	}
+	if m.VerifyMode != "" {
+		if norm := normalizeVerifyMode(m.VerifyMode); norm != "" {
+			verifyMode = norm
+		}
+	}
+	if verifyMode == "" {
+		verifyMode = VerifyModeStrict
+	}
+	// 参考片源：members/hello 每轮都会带房间当前参考；空值表示房间尚无参考。
+	// 只有携带了 members/hello 这类"完整状态"消息时才允许清空旧参考。
+	if m.Type == "hello" || m.Type == "members" {
+		refFile = m.RefFile
+		refHash = normalizeFileHash(m.RefHash)
+		refDuration = m.RefDuration
+		refSize = m.RefSize
+	}
+	if len(m.Members) > 0 || m.Type == "hello" || m.Type == "members" {
+		mismatchedNames = onlineMismatched(m.Members)
+		if self, ok := findSelfMatch(m.Members); ok {
+			myFileMatch = self
+		} else if myFileMatch == "" {
+			myFileMatch = "pending"
+		}
+	} else if myFileMatch == "" {
+		myFileMatch = "pending"
+	}
+	s := verifyStateSnapshot{
+		RoomHost:    roomHost,
+		VerifyMode:  verifyMode,
+		RefFile:     refFile,
+		RefHash:     refHash,
+		RefDuration: refDuration,
+		RefSize:     refSize,
+		MyFileMatch: myFileMatch,
+	}
+	if len(mismatchedNames) > 0 {
+		s.MismatchedNames = append([]string(nil), mismatchedNames...)
+	}
+	verifyMu.Unlock()
+	return s
+}
+
+// resetVerifyState 清空房间级校验状态（测试用）。
+func resetVerifyState() {
+	verifyMu.Lock()
+	roomHost = ""
+	verifyMode = ""
+	refFile = ""
+	refHash = ""
+	refDuration = 0
+	refSize = 0
+	myFileMatch = ""
+	mismatchedNames = nil
+	verifyMu.Unlock()
+	fileInfoMu.Lock()
+	hasLastFileInfo = false
+	lastFileInfo = fileInfoSnapshot{}
+	fileInfoMu.Unlock()
+}
+
+// setLocalFileHash 设置本地片源 Quick Hash 与大小（启动时计算一次）。
+func setLocalFileHash(hash string, size int64) {
+	localFileHash.Store(normalizeFileHash(hash))
+	localFileSize.Store(size)
+}
+
+// resetLocalFileHash 清空本地片源哈希（测试用）。
+func resetLocalFileHash() {
+	localFileHash.Store("")
+	localFileSize.Store(0)
+}
+
+// localHash 返回本机已计算的 Quick Hash（空串表示未计算/失败）。
+func localHash() string {
+	s, _ := localFileHash.Load().(string)
+	return s
+}
 
 // reportMemberState 立刻把成员状态告诉服务器（有变化才发）。
 // 不这么做的话，界面上"谁在播放"要等下一次心跳（5 秒）才更新，
@@ -376,6 +630,12 @@ func handlePropertyChange(id int, name string, data json.RawMessage) {
 			sendMsg(Msg{Type: "pause", Position: pos})
 			reportMemberState("paused")
 		} else {
+			// Issue #18 本地播放拦截：房间已建立参考片源且任一在线成员 fileMatch != "ok" 时，
+			// 立即把 mpv 弹回暂停，打印醒目警告（点名不一致成员与校验模式），且绝不发送 play。
+			if vs := getVerifyState(); vs.blocksPlay() {
+				interceptLocalPlay(vs)
+				return
+			}
 			roomState.Store("playing")
 			log.Printf("%s 你播放了 @%.1fs", cyan("[本地]"), pos)
 			sendMsg(Msg{Type: "play", Position: pos, Rate: rateOrLast()})
@@ -457,11 +717,101 @@ func reportUserSeek() {
 	sendMsg(Msg{Type: "seek", Position: pos})
 }
 
+// ---------- 片源一致性拦截（Issue #18） ----------
+
+// mismatchSummaryText 生成"昵称(状态)"列表，与服务器文案风格一致。
+func (s verifyStateSnapshot) mismatchSummaryText() string {
+	if len(s.MismatchedNames) == 0 {
+		return ""
+	}
+	return strings.Join(s.MismatchedNames, "、")
+}
+
+// mismatchWarningText 生成面向用户的片源校验未通过提示：点名成员与当前校验模式。
+func (s verifyStateSnapshot) mismatchWarningText() string {
+	return "片源校验未通过，无法播放（当前模式：" + verifyModeLabel(s.VerifyMode) + "）；" +
+		"以下成员片源不一致或尚未上报：" + s.mismatchSummaryText()
+}
+
+// interceptLocalPlay 拦截本地发起的播放：立即把 mpv 弹回暂停、打印醒目警告，不发 play。
+func interceptLocalPlay(vs verifyStateSnapshot) {
+	roomState.Store("paused")
+	if mpv != nil {
+		mpv.cmd("set_property", "pause", true)
+	}
+	text := vs.mismatchWarningText()
+	printFileMismatchWarning(text)
+	log.Printf("%s %s", red("[拦截]"), red(text))
+}
+
+// refuseRemotePlay 拒绝跟随远端播放：保持本地暂停、打印醒目警告。
+func refuseRemotePlay(vs verifyStateSnapshot) {
+	if mpv != nil {
+		mpv.cmd("set_property", "pause", true)
+	}
+	text := "自己的片源校验未通过，已拒绝跟随播放（当前模式：" + verifyModeLabel(vs.VerifyMode) + "）"
+	printFileMismatchWarning(text)
+	log.Printf("%s %s", red("[拦截]"), red(text))
+}
+
+// handleFileMismatchSync 处理 sync{state:"paused", reason:"fileMismatch"}：
+// 服务端因片源不一致自动暂停或拦截了 play，清晰提示用户。
+func handleFileMismatchSync(m Msg) {
+	vs := getVerifyState()
+	who := "片源不一致"
+	if len(vs.MismatchedNames) > 0 {
+		who = "片源不一致成员：" + vs.mismatchSummaryText()
+	}
+	op := ""
+	if m.Operator != "" {
+		op = "（操作者：" + m.Operator + "）"
+	}
+	log.Printf("%s %s", red("[片源不一致]"), red("房间已暂停："+who+"；模式："+verifyModeLabel(vs.VerifyMode)+op))
+	// 本地必须保持暂停（不被任何竞争中的播放事件带跑）。
+	if mpv != nil {
+		mpv.cmd("set_property", "pause", true)
+	}
+}
+
+// handleServerError 处理服务端 error 消息：FILE_MISMATCH / HOST_ONLY 给出醒目提示。
+func handleServerError(m Msg) {
+	switch m.Code {
+	case CodeFileMismatch:
+		vs := getVerifyState()
+		text := m.Error
+		if text == "" {
+			text = vs.mismatchWarningText()
+		}
+		log.Printf("%s %s", red("[片源不一致]"), red(text))
+		if mpv != nil {
+			mpv.cmd("set_property", "pause", true)
+		}
+	case CodeHostOnly:
+		text := m.Error
+		if text == "" {
+			text = "只有房主可以修改校验模式"
+		}
+		log.Printf("%s %s", yellow("[仅房主]"), yellow(text))
+	default:
+		log.Printf("%s %s", red("[错误]"), red(m.Error))
+	}
+}
+
 // ---------- 服务器消息 → mpv ----------
 
 func applyRemoteState(state string, pos, rate float64, reason string) {
 	prev, _ := roomState.Load().(string)
 	stateChanged := prev != state
+	// Issue #18 远端播放拦截：自己的片源校验未通过时，拒绝跟随远端 playing，
+	// 保持暂停并给出警告（不 unpause）。
+	if state == "playing" {
+		if vs := getVerifyState(); vs.MyFileMatch != "ok" {
+			roomState.Store("paused")
+			refuseRemotePlay(vs)
+			reportMemberState("paused")
+			return
+		}
+	}
 	roomState.Store(state) // 先更新，后面 mpv 的回声会被状态比对挡住
 	if pos < 0 {
 		pos = 0
@@ -580,23 +930,39 @@ func wsReadLoop() {
 			if first {
 				printRoomBanner(m.Room, m.Created, requestedRoom, roomAction)
 			}
+			// Issue #18：先用 hello 携带的 host/verifyMode/ref*/members 更新校验状态，
+			// 再决定是否同步播放状态（避免被片源校验未通过时误播放）。
+			vs := updateVerifyStateFromMsg(m)
+			printMemberList(m.Members, vs.VerifyMode)
 			log.Printf("%s 成员: %s，状态: %s @%.1fs",
 				green("[房间]"), namesOf(m.Members), stateLabel(m.State), m.Position)
+			logVerifyStatus(vs)
 			applyRemoteState(m.State, m.Position, m.Rate, "进入房间同步")
 		case "sync":
 			if m.Operator == myName {
+				continue
+			}
+			if m.Reason == "fileMismatch" {
+				handleFileMismatchSync(m)
+				applyRemoteState("paused", m.Position, m.Rate, "片源不一致自动暂停")
 				continue
 			}
 			applyRemoteState(m.State, m.Position, m.Rate, m.Operator+"操作")
 		case "forceSeek":
 			applyRemoteState(playStateOf(), m.Position, 0, "服务器纠偏")
 		case "members":
+			vs := updateVerifyStateFromMsg(m)
+			printMemberList(m.Members, vs.VerifyMode)
 			log.Printf("%s %s", cyan("[成员]"), namesOf(m.Members))
+			logVerifyStatus(vs)
 		case "join":
 			log.Printf("%s %s 加入了房间", green("[成员]"), m.Name)
 		case "leave":
 			log.Printf("%s %s 离开了房间", dim("[成员]"), m.Name)
-		case "joinError", "error":
+		case "error":
+			// error 是非致命错误（限流、FILE_MISMATCH、HOST_ONLY 等），不能退出程序。
+			handleServerError(m)
+		case "joinError":
 			printJoinError(m.Error, requestedRoom, roomAction)
 			os.Exit(1)
 		}
@@ -629,6 +995,8 @@ func printJoinError(errText, requested string, action RoomAction) {
 	}
 }
 
+// namesOf 生成成员列表展示文本：昵称(状态)[房主][片源一致性]。
+// 格式示例：A(playing)[房主][一致]、B(paused)[不一致]。
 func namesOf(ms []MemberInfo) string {
 	var b strings.Builder
 	for i, m := range ms {
@@ -636,8 +1004,47 @@ func namesOf(ms []MemberInfo) string {
 			b.WriteString("、")
 		}
 		fmt.Fprintf(&b, "%s(%s)", m.Name, m.State)
+		if m.IsHost {
+			b.WriteString("[房主]")
+		}
+		if m.FileMatch != "" {
+			fmt.Fprintf(&b, "[%s]", fileMatchLabel(m.FileMatch))
+		}
 	}
 	return b.String()
+}
+
+// logVerifyStatus 打印房间校验状态摘要：房主徽标、校验模式、自己的片源一致性。
+func logVerifyStatus(vs verifyStateSnapshot) {
+	hostBadge := ""
+	if vs.RoomHost != "" {
+		if vs.RoomHost == myName {
+			hostBadge = "（房主：你）"
+		} else {
+			hostBadge = "（房主：" + vs.RoomHost + "）"
+		}
+	}
+	log.Printf("%s 校验模式：%s%s，你的片源：%s",
+		cyan("[校验]"), verifyModeLabel(vs.VerifyMode), hostBadge, fileMatchLabel(vs.MyFileMatch))
+	if vs.hasRef() {
+		refName := vs.RefFile
+		if refName == "" {
+			refName = "（未知文件）"
+		}
+		log.Printf("%s 参考片源：%s（%.1fs，%d 字节，hash=%s）",
+			cyan("[校验]"), refName, vs.RefDuration, vs.RefSize, shortHash(vs.RefHash))
+	}
+}
+
+// shortHash 取哈希前 12 位用于展示，空串显示 "无"。
+func shortHash(h string) string {
+	if h == "" {
+		return "无"
+	}
+	if len(h) > 12 {
+		return h[:12] + "…"
+	}
+	return h
 }
 
 func playStateOf() string {
@@ -681,6 +1088,8 @@ var (
 	passFlag   = flag.String("password", "", "房间密码")
 	fileFlag   = flag.String("file", "", "本地视频文件路径")
 	mpvFlag    = flag.String("mpv", "", "mpv.exe 路径（默认自动寻找）")
+	// verifyModeFlag 建房时使用的片源校验模式："strict"（默认）或 "lenient"。
+	verifyModeFlag = flag.String("verify", "strict", "片源校验模式：strict（严格比对哈希，默认）或 lenient（仅比对时长 ±2s）")
 )
 
 // builtinServer 是编译期可注入的内置默认地址：
@@ -718,6 +1127,12 @@ func serverURL() string {
 
 func joinRoom(c *websocket.Conn) {
 	msg := Msg{Type: "join", Name: myName, Password: *passFlag, Action: string(roomAction)}
+	// 建房时携带校验模式（仅 create；join 时房间模式由房主决定，服务端忽略）。
+	if roomAction == ActionCreate {
+		if mode := normalizeVerifyMode(*verifyModeFlag); mode != "" {
+			msg.VerifyMode = mode
+		}
+	}
 	// 必须用 roomCode 而不是 *roomFlag：
 	// 房间码是运行时交互输入的，*roomFlag（命令行参数）通常是空的。
 	// 原来重连时这里传空，服务端就 randomCode() 新建一个房间 ——
@@ -727,19 +1142,124 @@ func joinRoom(c *websocket.Conn) {
 	}
 	data, _ := json.Marshal(msg)
 	c.WriteMessage(websocket.TextMessage, data)
-	// 重连时上报文件信息
+	// 进房/重连后上报文件信息（含 Quick Hash）；main 阶段不再重复调用。
 	sendFileInfo()
 }
 
-func sendFileInfo() {
-	go func() {
-		time.Sleep(500 * time.Millisecond)
-		dur := mpv.getFloat("duration")
-		size := int64(0)
+// buildFileInfoSnapshot 组装当前要上报的 fileInfo 内容（大小取本地哈希时统计的值）。
+func buildFileInfoSnapshot() fileInfoSnapshot {
+	dur := 0.0
+	if mpv != nil {
+		dur = mpv.getFloat("duration")
+	}
+	size := localFileSize.Load()
+	if size <= 0 && filePath != "" {
 		if st, err := os.Stat(filePath); err == nil {
 			size = st.Size()
 		}
-		sendMsg(Msg{Type: "fileInfo", File: filepath.Base(filePath), Duration: dur, Size: size})
+	}
+	return fileInfoSnapshot{
+		File:     filepath.Base(filePath),
+		Size:     size,
+		Duration: dur,
+		FileHash: localHash(),
+	}
+}
+
+// sendFileInfo 上报 fileInfo（含 Size / FileHash）。内容与上次发送完全一致时跳过，
+// 避免重复无意义的上报（服务端每轮 fileInfo 都会广播 members）。
+func sendFileInfo() {
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		snap := buildFileInfoSnapshot()
+		fileInfoMu.Lock()
+		if hasLastFileInfo && snap == lastFileInfo {
+			fileInfoMu.Unlock()
+			return
+		}
+		lastFileInfo = snap
+		hasLastFileInfo = true
+		fileInfoMu.Unlock()
+		sendMsg(Msg{
+			Type:     "fileInfo",
+			File:     snap.File,
+			Duration: snap.Duration,
+			Size:     snap.Size,
+			FileHash: snap.FileHash,
+		})
+	}()
+}
+
+// computeLocalQuickHash 计算本地视频的 Quick Hash 并缓存到 localFileHash/localFileSize。
+// 失败（文件不存在/不可读/lavfi 虚拟源）只记警告，不阻断启动。
+func computeLocalQuickHash() {
+	if filePath == "" || strings.HasPrefix(filePath, "av://") {
+		return
+	}
+	h, size, err := computeQuickHashFile(filePath)
+	if err != nil {
+		log.Printf("%s 计算片源哈希失败（将无法通过严格校验）: %v", yellow("[警告]"), err)
+		return
+	}
+	setLocalFileHash(h, size)
+	log.Printf("%s 片源指纹：%s（%d 字节，%s）", dim("[指纹]"), shortHash(h), size, filepath.Base(filePath))
+}
+
+// parseVerifyModeCommand 解析运行期 stdin 指令 "mode strict" / "mode lenient"。
+// 返回 (模式, true) 表示识别到合法的 mode 指令并给出了目标模式；其余输入返回 ("", false)。
+// 裸 "mode" 指令按当前模式切换为另一模式（strict ↔ lenient）；"mode <非法值>" 不是合法指令。
+func parseVerifyModeCommand(line string) (string, bool) {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(line)))
+	if len(fields) == 0 || fields[0] != "mode" {
+		return "", false
+	}
+	if len(fields) >= 2 {
+		if m := normalizeVerifyMode(fields[1]); m != "" {
+			return m, true
+		}
+		// 带了参数但不是 strict/lenient → 非法指令。
+		return "", false
+	}
+	// "mode" 后无参数：切换为另一模式（strict ↔ lenient）。
+	if strings.EqualFold(getVerifyState().VerifyMode, VerifyModeLenient) {
+		return VerifyModeStrict, true
+	}
+	return VerifyModeLenient, true
+}
+
+// applyVerifyModeCommand 处理运行期校验模式切换：仅房主可发送 roomConfig，
+// 非房主给出提示（服务端也会回 HOST_ONLY）。
+func applyVerifyModeCommand(line string) {
+	mode, ok := parseVerifyModeCommand(line)
+	if !ok {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "mode") {
+			log.Printf("%s 用法：mode strict 或 mode lenient（当前模式：%s）", yellow("[提示]"), verifyModeLabel(getVerifyState().VerifyMode))
+		}
+		return
+	}
+	vs := getVerifyState()
+	if !isRoomHost() {
+		who := vs.RoomHost
+		if who == "" {
+			who = "（未知）"
+		}
+		log.Printf("%s 只有房主可以修改校验模式（当前房主：%s）", yellow("[仅房主]"), who)
+		return
+	}
+	sendMsg(Msg{Type: "roomConfig", VerifyMode: mode})
+	log.Printf("%s 已请求切换校验模式为：%s", cyan("[校验]"), verifyModeLabel(mode))
+}
+
+// startStdinCommandLoop 非阻塞读取 stdin 运行期指令（如 "mode strict" / "mode lenient"）。
+// stdin 被关闭或为管道时自动结束，不影响主流程。
+// 注意：readLine 交互阶段也读同一个 stdinReader，此循环必须在交互结束后才启动。
+func startStdinCommandLoop(in io.Reader) {
+	go func() {
+		sc := bufio.NewScanner(in)
+		sc.Buffer(make([]byte, 0, 4096), 64*1024)
+		for sc.Scan() {
+			applyVerifyModeCommand(sc.Text())
+		}
 	}()
 }
 
@@ -966,12 +1486,18 @@ func main() {
 			log.Fatalf("找不到文件: %s", filePath)
 		}
 	}
+	if normalizeVerifyMode(*verifyModeFlag) == "" {
+		log.Fatalf(red("校验模式只能是 strict 或 lenient（-verify=%q）"), *verifyModeFlag)
+	}
 	promptRoom()
 	if *passFlag == "" {
 		printStep(5, 5, "房间密码", "房间没设密码就直接回车")
 		*passFlag = readLine("")
 	}
 	fmt.Println()
+
+	// Issue #18：连接前计算本地片源 Quick Hash（只采样 3×64KiB，几十毫秒完成）。
+	computeLocalQuickHash()
 
 	// 1. 启动 mpv（暂停待命，等 hello 同步）
 	mpvPath := findMpv()
@@ -1014,10 +1540,15 @@ func main() {
 	wsMu.Lock()
 	ws = c
 	wsMu.Unlock()
+	// joinRoom 内部已经调用 sendFileInfo，这里不再重复调用。
 	joinRoom(c)
-	sendFileInfo()
 
 	go wsReadLoop()
+
+	// 3.5 运行期 stdin 指令：仅房主可用 "mode strict" / "mode lenient" 切换校验模式。
+	// 交互输入阶段已结束，此时 stdin 只由这个循环读取；管道/关闭时自动结束。
+	fmt.Println(dim("  运行中可在本窗口输入 mode strict 或 mode lenient（仅房主）切换片源校验模式"))
+	startStdinCommandLoop(os.Stdin)
 
 	// 4. 心跳
 	go func() {

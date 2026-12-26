@@ -33,7 +33,45 @@ type MemberInfo struct {
 	State    string  `json:"state"`
 	File     string  `json:"file,omitempty"`
 	Duration float64 `json:"duration,omitempty"`
-	Online   bool    `json:"online"`
+	// Issue #18 片源一致性：成员上报的片源大小 / Quick Hash、
+	// 与房间参考片源的一致性（"ok" / "mismatch" / "pending"）以及是否当前房主。
+	Size      int64  `json:"size,omitempty"`
+	FileHash  string `json:"fileHash,omitempty"`
+	FileMatch string `json:"fileMatch,omitempty"`
+	IsHost    bool   `json:"isHost,omitempty"`
+	Online    bool   `json:"online"`
+}
+
+// 片源校验模式（Issue #18），与服务端 server/main.go 的 VerifyMode* 常量一致。
+const (
+	VerifyModeStrict  = "strict"  // 严格校验：比对 Quick Hash
+	VerifyModeLenient = "lenient" // 仅校验时长（±2s）
+)
+
+// 片源一致性（Issue #18）：成员 fileMatch 的三种取值。
+const (
+	FileMatchOK       = "ok"
+	FileMatchMismatch = "mismatch"
+	FileMatchPending  = "pending"
+)
+
+// 服务端机器可读错误码（Issue #18）。
+const (
+	CodeFileMismatch = "FILE_MISMATCH"
+	CodeHostOnly     = "HOST_ONLY"
+)
+
+// normalizeVerifyMode 规范化校验模式：去空白转小写后只认 strict / lenient；
+// 空串与服务端一致按 strict 处理；其它非法值返回 ok=false。
+func normalizeVerifyMode(raw string) (string, bool) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return VerifyModeStrict, true
+	}
+	if s == VerifyModeStrict || s == VerifyModeLenient {
+		return s, true
+	}
+	return "", false
 }
 
 // 进房意图（Issue #17），与 server/main.go 的 handleJoin 约定一致：
@@ -96,6 +134,21 @@ type Msg struct {
 	Duration float64      `json:"duration,omitempty"`
 	Created  bool         `json:"created,omitempty"`
 
+	// —— Issue #18：片源一致性 / 房主 / 校验模式 / 参考片源 ——
+	// FileHash 成员上报的 Quick Hash（fileInfo / members 元素）。
+	// VerifyMode 校验模式："strict"（默认）或 "lenient"；join 建房时可携带，roomConfig 修改。
+	// Host 当前房主昵称；Ref* 房间参考片源；Code 机器可读错误码（FILE_MISMATCH / HOST_ONLY）。
+	// Reason sync 的触发原因：空表示普通操作；"fileMismatch" 表示片源不一致触发的自动暂停/回弹。
+	FileHash    string  `json:"fileHash,omitempty"`
+	VerifyMode  string  `json:"verifyMode,omitempty"`
+	Host        string  `json:"host,omitempty"`
+	RefFile     string  `json:"refFile,omitempty"`
+	RefSize     int64   `json:"refSize,omitempty"`
+	RefDuration float64 `json:"refDuration,omitempty"`
+	RefHash     string  `json:"refHash,omitempty"`
+	Code        string  `json:"code,omitempty"`
+	Reason      string  `json:"reason,omitempty"`
+
 	// v1.0 语音：服务端未配置 LIVEKIT_* 时这两个字段不会出现（omitempty），
 	// 客户端只解析透传，绝不因为字段缺失改变房间语义。
 	VoiceUrl   string `json:"voiceUrl,omitempty"`
@@ -122,15 +175,25 @@ type SyncClient struct {
 	joinAction string
 
 	// 服务器最近一次告知的权威状态
-	roomState    string
-	anchorPos    float64
-	anchorMs     int64
-	rate         float64
-	members      []MemberInfo
-	lastFile     string
-	lastDur      float64
-	lastSize     int64
-	helloDone    bool
+	roomState string
+	anchorPos float64
+	anchorMs  int64
+	rate      float64
+	members   []MemberInfo
+	lastFile  string
+	lastDur   float64
+	lastSize  int64
+	lastHash  string // Issue #18：最近一次上报的 Quick Hash（重连时随 fileInfo 重放）
+	helloDone bool
+
+	// Issue #18：最近一次 hello / members 下发的房间级校验信息（受 mu 保护）。
+	// 重连 replays fileInfo 时无需重放 roomConfig：房间配置由服务端保存、随 hello 下发。
+	verifyMode   string
+	host         string
+	refFile      string
+	refSize      int64
+	refDuration  float64
+	refHash      string
 	closed       bool
 	reconnecting bool
 	retryCount   int
@@ -349,32 +412,42 @@ func (c *SyncClient) handle(m Msg) {
 		c.reconnecting = false
 		// 语音接入信息随 hello 一起下发：有则记下，没有则清空（重连到无语音房间要能感知）
 		c.voiceURL, c.voiceToken = m.VoiceUrl, m.VoiceToken
+		// Issue #18：hello 也携带房主 / 校验模式 / 参考片源，记下来统一透传给界面层。
+		c.applyRoomMetaLocked(m)
 		rate := c.rate
-		file, dur, size := c.lastFile, c.lastDur, c.lastSize
+		file, dur, size, hash := c.lastFile, c.lastDur, c.lastSize, c.lastHash
 		voiceOn := c.voiceURL != "" && c.voiceToken != ""
+		verifyMode, host := c.verifyMode, c.host
+		refFile, refSize, refDur, refHash := c.refFile, c.refSize, c.refDuration, c.refHash
 		c.mu.Unlock()
 
 		// token 内容绝不进日志，只记长度，够排障且不泄漏。
 		logf("[voice] hello room=%s voice=%d tokenLen=%d", m.Room, boolToInt(voiceOn), len(m.VoiceToken))
 
-		// 重连后要重新上报片源信息，否则成员列表会丢时长
+		// 重连后要重新上报片源信息（含 Quick Hash），否则成员列表会丢时长且严格校验无法通过。
 		if !first && file != "" {
-			c.send(Msg{Type: "fileInfo", File: file, Size: size, Duration: dur})
+			c.send(Msg{Type: "fileInfo", File: file, Size: size, Duration: dur, FileHash: hash})
 		}
 		c.emit("joined", map[string]interface{}{
-			"room":       m.Room,
-			"created":    m.Created,
-			"state":      m.State,
-			"position":   c.targetPos(m.State, m.Position, m.AnchorMs, rate),
-			"rate":       rate,
-			"members":    m.Members,
-			"again":      !first, // 重连回来的 hello，界面不要再弹"已加入房间"
-			"voiceUrl":   m.VoiceUrl,
-			"voiceToken": m.VoiceToken,
+			"room":        m.Room,
+			"created":     m.Created,
+			"state":       m.State,
+			"position":    c.targetPos(m.State, m.Position, m.AnchorMs, rate),
+			"rate":        rate,
+			"members":     m.Members,
+			"again":       !first, // 重连回来的 hello，界面不要再弹"已加入房间"
+			"voiceUrl":    m.VoiceUrl,
+			"voiceToken":  m.VoiceToken,
+			"host":        host,
+			"verifyMode":  verifyMode,
+			"refFile":     refFile,
+			"refSize":     refSize,
+			"refDuration": refDur,
+			"refHash":     refHash,
 		})
 
 	case "sync":
-		logf("recv sync state=%s pos=%.2f op=%s", m.State, m.Position, m.Operator)
+		logf("recv sync state=%s pos=%.2f op=%s reason=%s", m.State, m.Position, m.Operator, m.Reason)
 		c.mu.Lock()
 		c.roomState = m.State
 		c.anchorPos = m.Position
@@ -385,15 +458,19 @@ func (c *SyncClient) handle(m Msg) {
 		pos := c.targetPos(m.State, m.Position, m.AnchorMs, c.rate)
 		op := m.Operator
 		state := m.State
+		reason := m.Reason
 		rate := c.rate
 		c.mu.Unlock()
 
+		if reason == "" {
+			reason = "sync" // 兼容旧字段语义：普通状态变更的 reason 仍是 "sync"
+		}
 		c.emit("state", map[string]interface{}{
 			"state":    state,
 			"position": pos,
 			"rate":     rate,
 			"operator": op,
-			"reason":   "sync",
+			"reason":   reason,
 		})
 
 	case "forceSeek":
@@ -415,8 +492,21 @@ func (c *SyncClient) handle(m Msg) {
 	case "members":
 		c.mu.Lock()
 		c.members = m.Members
+		c.applyRoomMetaLocked(m)
+		verifyMode, host := c.verifyMode, c.host
+		refFile, refSize, refDur, refHash := c.refFile, c.refSize, c.refDuration, c.refHash
 		c.mu.Unlock()
-		c.emit("members", m.Members)
+		// Issue #18：members 同时携带房间级房主 / 校验模式 / 参考片源。
+		// 载荷保持 map（members / host / verifyMode / ref*），前端按字段读取。
+		c.emit("members", map[string]interface{}{
+			"members":     m.Members,
+			"host":        host,
+			"verifyMode":  verifyMode,
+			"refFile":     refFile,
+			"refSize":     refSize,
+			"refDuration": refDur,
+			"refHash":     refHash,
+		})
 
 	case "join":
 		c.emit("notice", m.Name+" 加入了房间")
@@ -428,8 +518,27 @@ func (c *SyncClient) handle(m Msg) {
 		c.handleJoinError(m.Error)
 
 	case "error":
-		c.emit("error", m.Error)
+		logf("recv error code=%q msg=%q", m.Code, m.Error)
+		c.emit("error", map[string]interface{}{
+			"message": m.Error,
+			"code":    m.Code,
+		})
 	}
+}
+
+// applyRoomMetaLocked 把 hello / members 携带的房间级校验信息写入客户端缓存（需持有 c.mu）。
+// verifyMode 为空时与服务器一致按 strict 处理；其余字段空值表示"服务器没有给"。
+func (c *SyncClient) applyRoomMetaLocked(m Msg) {
+	if mode, ok := normalizeVerifyMode(m.VerifyMode); ok {
+		c.verifyMode = mode
+	} else {
+		c.verifyMode = VerifyModeStrict
+	}
+	c.host = m.Host
+	c.refFile = m.RefFile
+	c.refSize = m.RefSize
+	c.refDuration = m.RefDuration
+	c.refHash = m.RefHash
 }
 
 // handleJoinError 处理服务端显式拒绝进房（Issue #17）：
@@ -489,6 +598,14 @@ func (c *SyncClient) Members() []MemberInfo {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.members
+}
+
+// RoomVerifyMeta 返回最近一次 hello / members 下发的房间级校验信息
+// （Issue #18：房主、校验模式、参考片源）。未进房或旧版服务器时为空值。
+func (c *SyncClient) RoomVerifyMeta() (host, verifyMode, refFile string, refSize int64, refDuration float64, refHash string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.host, c.verifyMode, c.refFile, c.refSize, c.refDuration, c.refHash
 }
 
 // VoiceConfig 返回最近一次 hello 下发的语音接入信息（未配置语音时两者皆为空串）。
@@ -574,21 +691,40 @@ func (c *SyncClient) ReportMemberState(state string) {
 	c.send(Msg{Type: "memberState", State: state})
 }
 
-// SetFileInfo 只缓存并发送完整有效的片源信息。
+// SetFileInfo 只缓存并发送完整有效的片源信息（Issue #18 起含 Quick Hash）。
 // duration=0 通常只表示 mpv 尚未完成解析，不能覆盖已知时长，也不能让上层
-// 把 fileSent 标成 true。返回是否已实际写入当前 WebSocket。
-func (c *SyncClient) SetFileInfo(name string, size int64, dur float64) bool {
+// 把 fileSent 标成 true。fileHash 非法/为空时仍发送 fileInfo（仅不带哈希），
+// 严格模式下服务端会把该成员判为 mismatch，所以 LoadVideo 会先把哈希算好。
+// 缓存 fileName/size/dur/hash 供重连时原样重放。返回是否已实际写入当前 WebSocket。
+func (c *SyncClient) SetFileInfo(name string, size int64, dur float64, fileHash string) bool {
 	if name == "" || dur <= 0 || math.IsNaN(dur) || math.IsInf(dur, 0) {
 		return false
 	}
+	hash := normalizeFileHash(fileHash) // 去空白转小写，非法值置空（等价于未上报）
 	c.mu.Lock()
-	c.lastFile, c.lastDur, c.lastSize = name, dur, size
+	c.lastFile, c.lastDur, c.lastSize, c.lastHash = name, dur, size, hash
 	c.mu.Unlock()
-	if err := c.send(Msg{Type: "fileInfo", File: name, Size: size, Duration: dur}); err != nil {
+	if err := c.send(Msg{Type: "fileInfo", File: name, Size: size, Duration: dur, FileHash: hash}); err != nil {
 		logf("fileInfo 发送失败: %v", err)
 		return false
 	}
 	return true
+}
+
+// SendRoomConfig 发送房间级配置（Issue #18：仅房主可修改校验模式）。
+// verifyMode 只接受 "strict" / "lenient"（大小写/空白容错），其它值本地直接拒绝，
+// 不打扰服务器。成功写入 WebSocket 返回 nil；未连接或写入失败返回错误。
+func (c *SyncClient) SendRoomConfig(verifyMode string) error {
+	mode, ok := normalizeVerifyMode(verifyMode)
+	if !ok || strings.TrimSpace(verifyMode) == "" {
+		// 与服务器一致：空串按 strict，但 roomConfig 必须显式给出合法值。
+		return fmt.Errorf("校验模式只能是 strict 或 lenient")
+	}
+	if err := c.send(Msg{Type: "roomConfig", VerifyMode: mode}); err != nil {
+		return err
+	}
+	logf("send roomConfig verifyMode=%s", mode)
+	return nil
 }
 
 func (c *SyncClient) SetRate(rate float64) {

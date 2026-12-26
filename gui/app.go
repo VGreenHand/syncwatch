@@ -48,6 +48,19 @@ type App struct {
 	videoName string
 	videoSize int64
 	videoDur  float64
+	videoHash string // Issue #18：本地片源 Quick Hash（LoadVideo 时算好，随 fileInfo 上送）
+
+	// Issue #18：房间级校验信息（来自 hello / members），供双拦截与界面展示。
+	// 一旦房间有参考片源（refHash != "" || refDuration > 0），只要任一在线成员
+	// fileMatch != "ok"，本地就不允许起播 / 不允许跟随远端播放。
+	verifyHost  string
+	verifyMode  string
+	refFile     string
+	refSize     int64
+	refDuration float64
+	refHash     string
+	roomMembers []MemberInfo
+	selfName    string // 本次连接使用的昵称（识别"自己"那一行 <-> 房主）
 
 	// v1.0 语音：最近一次 hello 透传下来的 LiveKit 接入信息（受 mu 保护）。
 	// 只是转交给前端的凭据，不做任何本地校验/落盘。
@@ -61,6 +74,23 @@ type App struct {
 	// joinAction 是本次进房意图（create / join，Issue #17），用于把服务端的 joinError
 	// 翻译成对用户友好的提示（房间已存在 / 房间不存在 / 房间名非法…）。
 	joinAction string
+
+	// emit 是界面事件的统一出口（Issue #18）：生产环境为 wailsruntime.EventsEmit，
+	// 测试里可替换成捕获替身。Wails 的 runtime 在没有生命周期 ctx 时会 log.Fatalf，
+	// 统一出口让校验/拦截逻辑的纯逻辑测试不必伪造 Wails 上下文。
+	emit func(event string, data ...interface{})
+}
+
+// emitEvent 向界面推送一条事件：未注入替身时走 Wails runtime；ctx 为空（单元测试）时丢弃。
+func (a *App) emitEvent(name string, data ...interface{}) {
+	if a.emit != nil {
+		a.emit(name, data...)
+		return
+	}
+	if a.ctx == nil {
+		return
+	}
+	wailsruntime.EventsEmit(a.ctx, name, data...)
 }
 
 // 配置缺省值。单独列成常量，normalizeConfig 与测试都用它，避免散落数字。
@@ -490,11 +520,11 @@ func (a *App) SetVideoRect(x, y, w, h, vw, vh float64) {
 		hwnd := a.hostHWND
 		a.mu.Unlock()
 		if hwnd == 0 {
-			wailsruntime.EventsEmit(a.ctx, "host:error", "创建播放器宿主窗口失败")
+			a.emitEvent("host:error", "创建播放器宿主窗口失败")
 			return
 		}
 		logf("创建 mpv 宿主: hwnd=%d rect=(%d,%d) %dx%d", hwnd, px, py, pw, ph)
-		wailsruntime.EventsEmit(a.ctx, "host:hostready", nil)
+		a.emitEvent("host:hostready", nil)
 		return
 	}
 	host := a.hostHWND
@@ -712,11 +742,21 @@ func (a *App) LoadVideo(path string) (map[string]interface{}, error) {
 
 	p := newPlayer(
 		func(name string, v interface{}) { a.onPlayerEvent(name, v) },
-		func() { wailsruntime.EventsEmit(a.ctx, "player:exited", nil) },
+		func() { a.emitEvent("player:exited", nil) },
 	)
 	if err := p.Start(mpv, path, host); err != nil {
 		logf("Player.Start 失败: %v", err)
 		return nil, err
+	}
+
+	// Issue #18：Quick Hash 只采样 3×64KiB（小文件整读），毫秒级完成，
+	// 放在 mpv 启动之后、发布新 player 之前算好，随 fileInfo 一起上送。
+	// 哈希失败不影响播放：留空哈希等价于"未上报"，严格模式下服务端会判 mismatch 并拦住起播。
+	hashStart := time.Now()
+	videoHash, hashSize, hashErr := computeQuickHash(path)
+	if hashErr != nil {
+		logf("QuickHash 失败（将不上报哈希）: %v", hashErr)
+		videoHash = ""
 	}
 
 	a.mu.Lock()
@@ -724,19 +764,25 @@ func (a *App) LoadVideo(path string) (map[string]interface{}, error) {
 	a.lastPos, a.lastDur, a.isPaused = 0, 0, true
 	a.videoName = filepath.Base(path)
 	a.videoSize = st.Size()
+	if hashSize > 0 {
+		a.videoSize = hashSize
+	}
 	a.videoDur = 0 // 换片后等待新 mpv 的 duration 事件，不能复用上一部影片的时长
+	a.videoHash = videoHash
 	a.fileSent = false
 	a.mu.Unlock()
 
 	showMpvHost(host, false) // 由播放页的 ShowVideoHost(true) 决定何时露出
 
+	logf("LoadVideo: %s size=%d hash=%s cost=%s", filepath.Base(path), a.videoSize, videoHash, time.Since(hashStart))
 	info := map[string]interface{}{
 		"path": path,
 		"name": filepath.Base(path),
 		"size": st.Size(),
 		"ext":  filepath.Ext(path),
+		"hash": videoHash,
 	}
-	wailsruntime.EventsEmit(a.ctx, "player:loaded", info)
+	a.emitEvent("player:loaded", info)
 	return info, nil
 }
 
@@ -781,13 +827,16 @@ func (a *App) startSync(server, room, name, password, action string) error {
 	a.roomCode = room // 自定义房间名先填上；hello 回来会换成服务器确认的最终值
 	a.joinAction = normalizeJoinAction(action)
 	a.connState = "connecting"
+	a.selfName = name
+	// 新连接：清空上一个房间的校验状态，等 hello 回来重新填充。
+	a.resetVerifyStateLocked()
 	a.mu.Unlock()
 
 	logf("连接: server=%s room=%q name=%s action=%q loopback=%v", server, room, name, action, isLoopbackAddr(server))
 	if isLoopbackAddr(server) {
 		logf("警告: %s 是回环地址，只有本机能连；如果朋友不在同一台电脑，双方会各自连到不同的服务器", server)
 	}
-	wailsruntime.EventsEmit(a.ctx, "room:connecting", map[string]interface{}{"room": room, "action": action})
+	a.emitEvent("room:connecting", map[string]interface{}{"room": room, "action": action})
 	if err := sc.Connect(server, room, name, password, action); err != nil {
 		a.mu.Lock()
 		a.connState = "disconnected"
@@ -807,6 +856,8 @@ func (a *App) stopSync() {
 	a.connState = "idle"
 	// 离房/换房要清掉语音凭据：Token 属于"上一个房间"，留着只会让前端连错房间。
 	a.voiceURL, a.voiceToken = "", ""
+	// Issue #18：房间级校验信息也属于上一个房间，一起清掉。
+	a.resetVerifyStateLocked()
 	a.mu.Unlock()
 	if sc != nil {
 		sc.Close()
@@ -929,7 +980,7 @@ func friendlyJoinError(msg, action string) string {
 func (a *App) LeaveRoom() {
 	a.stopSync()
 	a.StopVideo()
-	wailsruntime.EventsEmit(a.ctx, "room:left", nil)
+	a.emitEvent("room:left", nil)
 }
 
 // CopyText 复制到剪贴板（房间码、诊断信息）。
@@ -953,6 +1004,15 @@ func (a *App) GetState() map[string]interface{} {
 	voiceAvailable := a.voiceURL != "" && a.voiceToken != ""
 	ontop := a.cfg.alwaysOnTop()
 	closeToTray := a.cfg.closeToTray()
+	verifyHost := a.verifyHost
+	verifyMode := a.verifyMode
+	refFile := a.refFile
+	refSize := a.refSize
+	refDuration := a.refDuration
+	refHash := a.refHash
+	selfName := a.selfName
+	blockReason := a.playBlockReasonLocked()
+	selfMismatch := a.isSelfMismatchedLocked()
 	a.mu.Unlock()
 
 	if p != nil {
@@ -985,7 +1045,44 @@ func (a *App) GetState() map[string]interface{} {
 		"voiceAvailable": voiceAvailable,
 		"alwaysOnTop":    ontop,
 		"closeToTray":    closeToTray,
+		// —— Issue #18：片源一致性 / 房主 / 校验模式 / 参考片源 ——
+		"host":            verifyHost,
+		"verifyMode":      verifyMode,
+		"refFile":         refFile,
+		"refSize":         refSize,
+		"refDuration":     refDuration,
+		"refHash":         refHash,
+		"myName":          selfName,
+		"playBlocked":     blockReason != "",
+		"playBlockReason": blockReason,
+		"selfMismatch":    selfMismatch,
 	}
+}
+
+// SetVerifyMode 房主切换房间片源校验模式（Issue #18：strict / lenient）。
+// 非房主调用会被服务器以 error{code:"HOST_ONLY"} 拒绝；本地先校验取值。
+// 成功后服务器广播 members（带新的 verifyMode 与重算后的 fileMatch），本地状态以广播为准。
+func (a *App) SetVerifyMode(mode string) error {
+	norm, ok := normalizeVerifyMode(mode)
+	if !ok || strings.TrimSpace(mode) == "" {
+		return fmt.Errorf("校验模式只能是 strict 或 lenient")
+	}
+	a.mu.Lock()
+	sc := a.sync
+	host := a.verifyHost
+	self := a.selfName
+	a.mu.Unlock()
+	if sc == nil {
+		return fmt.Errorf("尚未加入房间")
+	}
+	if host != "" && self != "" && host != self {
+		return fmt.Errorf("只有房主可以修改校验模式")
+	}
+	if err := sc.SendRoomConfig(norm); err != nil {
+		return err
+	}
+	logf("请求切换校验模式: %s", norm)
+	return nil
 }
 
 // VoiceConfig 返回当前房间的 LiveKit 接入信息，供前端迟挂载/重连时取当前值。
@@ -1015,6 +1112,12 @@ func (a *App) TogglePlay() (bool, error) {
 		paused = v
 	}
 	if paused {
+		// Issue #18 双重拦截（本地侧）：房间有参考片源且任一在线成员 fileMatch != "ok"，
+		// 直接挡住起播——不发送 play，强制保持暂停，并把原因推给界面。
+		if reason := a.playBlockReason(); reason != "" {
+			a.blockPlay(reason, "TogglePlay")
+			return true, nil
+		}
 		pos := a.knownPos()
 		rate := 1.0
 		if r, ok := p.getFloat("speed"); ok && r > 0 {
@@ -1121,6 +1224,161 @@ func (a *App) ToggleFullscreen() bool {
 	return full
 }
 
+// ---------- 片源一致性：房间级校验状态与双拦截（Issue #18） ----------
+
+// resetVerifyStateLocked 清空房间级校验状态（需持有 a.mu）。离房 / 换房 / 新连接时调用。
+func (a *App) resetVerifyStateLocked() {
+	a.verifyHost = ""
+	a.verifyMode = VerifyModeStrict
+	a.refFile = ""
+	a.refSize = 0
+	a.refDuration = 0
+	a.refHash = ""
+	a.roomMembers = nil
+}
+
+// roomHasRefLocked 房间是否已建立可校验的参考片源（与服务端 refReadyForPlay 口径一致：
+// 有哈希或有正时长才算；只有文件名不足以判断一致性）。
+func (a *App) roomHasRefLocked() bool {
+	return a.refHash != "" || a.refDuration > 0
+}
+
+// memberMatch 取成员的一致性结果：空串按 "pending" 处理（旧服务器 / 尚未上报）。
+func memberMatch(m MemberInfo) string {
+	if m.FileMatch == "" {
+		return FileMatchPending
+	}
+	return m.FileMatch
+}
+
+// isHostMember 判断成员是否是当前房主：优先 isHost 标记，缺省时按昵称匹配 host。
+func isHostMember(m MemberInfo, host string) bool {
+	if m.IsHost {
+		return true
+	}
+	return host != "" && m.Name == host
+}
+
+// badMembersLocked 列出所有在线成员中 fileMatch != "ok" 的人（需持有 a.mu）。
+// 未带 online 字段的旧服务器成员视为在线（omitempty 时默认零值，服务端只下发在线成员）。
+func (a *App) badMembersLocked() []MemberInfo {
+	if !a.roomHasRefLocked() {
+		return nil
+	}
+	var bad []MemberInfo
+	for _, m := range a.roomMembers {
+		if memberMatch(m) != FileMatchOK {
+			bad = append(bad, m)
+		}
+	}
+	return bad
+}
+
+// describeBadMembers 生成 "B(不一致)、C(待校验)" 形式的人名列表，与服务端 mismatchSummary 一致。
+func describeBadMembers(bad []MemberInfo) string {
+	parts := make([]string, 0, len(bad))
+	for _, m := range bad {
+		reason := "不一致"
+		if memberMatch(m) == FileMatchPending {
+			reason = "待校验"
+		}
+		parts = append(parts, m.Name+"("+reason+")")
+	}
+	return strings.Join(parts, "、")
+}
+
+// playBlockReasonLocked 房间级播放拦截判定（需持有 a.mu）：
+// 房间有参考片源且任一在线成员 fileMatch != "ok" 时返回中文原因，否则返回空串。
+// 原因里点名不一致/待校验成员与当前校验模式，方便用户知道该换片还是该切宽松模式。
+func (a *App) playBlockReasonLocked() string {
+	bad := a.badMembersLocked()
+	if len(bad) == 0 {
+		return ""
+	}
+	modeLabel := "严格校验"
+	if a.verifyMode == VerifyModeLenient {
+		modeLabel = "仅校验时长"
+	}
+	msg := "片源校验未通过，无法播放（当前模式：" + modeLabel + "）；以下成员片源不一致或尚未上报：" + describeBadMembers(bad)
+	if a.verifyHost != "" && a.verifyHost == a.selfName {
+		msg += "。请重新选择与房间一致的视频，或切换为「仅校验时长」"
+	} else {
+		msg += "。请重新选择与房间一致的视频，或请房主切换为「仅校验时长」"
+	}
+	return msg
+}
+
+// playBlockReason 返回当前是否被房间级校验拦截（空串 = 允许播放）。
+func (a *App) playBlockReason() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.playBlockReasonLocked()
+}
+
+// isSelfMismatchedLocked 自己那一行的 fileMatch 不是 ok（需持有 a.mu）。
+// 房间无参考时不拦截（旧房间 / 尚未有人上报片源）。
+func (a *App) isSelfMismatchedLocked() bool {
+	if !a.roomHasRefLocked() || a.selfName == "" {
+		return false
+	}
+	for _, m := range a.roomMembers {
+		if m.Name == a.selfName {
+			return memberMatch(m) != FileMatchOK
+		}
+	}
+	return false
+}
+
+// isSelfMismatched 同 isSelfMismatchedLocked，自行加锁（供事件回调使用）。
+func (a *App) isSelfMismatched() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.isSelfMismatchedLocked()
+}
+
+// blockPlay 拦截本地起播：强制暂停、不发 play，推送 room:mismatch / room:error 警告。
+// 调用方（TogglePlay / onPlayerEvent pause / applyRemote）已确认处于拦截条件。
+func (a *App) blockPlay(reason, source string) {
+	a.mu.Lock()
+	p := a.player
+	a.isPaused = true
+	a.roomState = "paused"
+	self := a.selfName
+	members := append([]MemberInfo(nil), a.roomMembers...)
+	host, mode := a.verifyHost, a.verifyMode
+	a.mu.Unlock()
+
+	if p != nil {
+		p.Pause()
+	}
+	logf("[校验拦截] %s: %s", source, reason)
+	a.emitEvent("player:paused", true)
+	a.emitEvent("room:mismatch", map[string]interface{}{
+		"reason":     reason,
+		"source":     source,
+		"host":       host,
+		"verifyMode": mode,
+		"myName":     self,
+		"members":    members,
+	})
+	a.emitEvent("room:error", reason)
+}
+
+// applyRoomMetaLocked 把 hello / members 携带的房间级校验信息写入 App（需持有 a.mu）。
+// verifyMode 缺省按 strict（与服务端 normalizeVerifyMode 一致）；refHash 做规范化。
+func (a *App) applyRoomMetaLocked(host, verifyMode, refFile string, refSize int64, refDuration float64, refHash string) {
+	a.verifyHost = host
+	if mode, ok := normalizeVerifyMode(verifyMode); ok {
+		a.verifyMode = mode
+	} else {
+		a.verifyMode = VerifyModeStrict
+	}
+	a.refFile = refFile
+	a.refSize = refSize
+	a.refDuration = refDuration
+	a.refHash = normalizeFileHash(refHash)
+}
+
 // ---------- 同步事件 ----------
 
 func (a *App) onSyncEvent(ev SyncEvent) {
@@ -1136,37 +1394,47 @@ func (a *App) onSyncEvent(ev SyncEvent) {
 		again, _ := d["again"].(bool)
 		voiceURL, _ := d["voiceUrl"].(string)
 		voiceToken, _ := d["voiceToken"].(string)
+		host, _ := d["host"].(string)
+		verifyMode, _ := d["verifyMode"].(string)
+		refFile, _ := d["refFile"].(string)
+		refSize, _ := d["refSize"].(float64)
+		refDuration, _ := d["refDuration"].(float64)
+		refHash, _ := d["refHash"].(string)
 
 		voiceOn := voiceURL != "" && voiceToken != ""
 		// 只记 token 长度，内容绝不进日志（公开文档/issue 里贴日志不泄漏凭据）
-		logf("joined room=%s created=%v again=%v state=%s pos=%.2f members=%d voice=%d tokenLen=%d",
-			room, created, again, state, pos, len(members), boolToInt(voiceOn), len(voiceToken))
+		logf("joined room=%s created=%v again=%v state=%s pos=%.2f members=%d voice=%d tokenLen=%d host=%q verifyMode=%q ref=%q/%d/%.1f",
+			room, created, again, state, pos, len(members), boolToInt(voiceOn), len(voiceToken), host, verifyMode, refFile, int64(refSize), refDuration)
 
 		a.mu.Lock()
 		a.roomCode = room
 		a.connState = "connected"
 		a.fileSent = false
 		a.voiceURL, a.voiceToken = voiceURL, voiceToken
+		a.roomMembers = append([]MemberInfo(nil), members...)
+		a.applyRoomMetaLocked(host, verifyMode, refFile, int64(refSize), refDuration, refHash)
 		action := a.joinAction
-		name, size, dur := a.videoName, a.videoSize, a.videoDur
+		name, size, dur, hash := a.videoName, a.videoSize, a.videoDur, a.videoHash
 		sc := a.sync
 		a.mu.Unlock()
 
 		a.applyRemote(state, pos, rate)
 
 		// 只有完整有效的片源信息才发送并标记完成；duration=0 时等待 mpv 事件补发。
-		a.trySendFileInfo(sc, name, size, dur)
+		a.trySendFileInfo(sc, name, size, dur, hash)
 
 		// 旧版服务器没有 action 语义时，create 撞到已有房间会静默加入 —— 补一条明确提示。
 		hint := ""
 		if !again {
 			hint = ensureRoomActionHint(action, created)
 		}
-		wailsruntime.EventsEmit(a.ctx, "room:joined", map[string]interface{}{
+		a.emitEvent("room:joined", map[string]interface{}{
 			"room": room, "created": created, "state": state,
 			"position": pos, "rate": rate, "members": members, "again": again,
 			"voiceUrl": voiceURL, "voiceToken": voiceToken,
 			"action": action, "hint": hint,
+			"host": host, "verifyMode": verifyMode,
+			"refFile": refFile, "refSize": int64(refSize), "refDuration": refDuration, "refHash": refHash,
 		})
 
 	case "state":
@@ -1177,21 +1445,42 @@ func (a *App) onSyncEvent(ev SyncEvent) {
 		op, _ := d["operator"].(string)
 		reason, _ := d["reason"].(string)
 		a.applyRemote(state, pos, rate)
-		wailsruntime.EventsEmit(a.ctx, "room:state", map[string]interface{}{
+		if reason == "fileMismatch" {
+			// 服务端因片源不一致自动暂停 / 弹回：给界面一条明确提示。
+			a.emitEvent("room:mismatch", map[string]interface{}{
+				"reason":   "服务器因片源不一致自动暂停",
+				"source":   "fileMismatch",
+				"operator": op,
+			})
+		}
+		a.emitEvent("room:state", map[string]interface{}{
 			"state": state, "position": pos, "rate": rate, "operator": op, "reason": reason,
 		})
 
 	case "members":
-		wailsruntime.EventsEmit(a.ctx, "room:members", ev.Data)
+		if d, ok := ev.Data.(map[string]interface{}); ok {
+			members, _ := d["members"].([]MemberInfo)
+			host, _ := d["host"].(string)
+			verifyMode, _ := d["verifyMode"].(string)
+			refFile, _ := d["refFile"].(string)
+			refSize, _ := d["refSize"].(float64)
+			refDuration, _ := d["refDuration"].(float64)
+			refHash, _ := d["refHash"].(string)
+			a.mu.Lock()
+			a.roomMembers = append([]MemberInfo(nil), members...)
+			a.applyRoomMetaLocked(host, verifyMode, refFile, int64(refSize), refDuration, refHash)
+			a.mu.Unlock()
+		}
+		a.emitEvent("room:members", ev.Data)
 
 	case "notice":
-		wailsruntime.EventsEmit(a.ctx, "room:notice", ev.Data)
+		a.emitEvent("room:notice", ev.Data)
 
 	case "reconnecting":
 		a.mu.Lock()
 		a.connState = "reconnecting"
 		a.mu.Unlock()
-		wailsruntime.EventsEmit(a.ctx, "room:reconnecting", ev.Data)
+		a.emitEvent("room:reconnecting", ev.Data)
 
 	case "joinError":
 		// Issue #17：服务端显式拒绝进房（房间已存在 / 不存在 / 名称非法 / 密码错误…）。
@@ -1203,20 +1492,49 @@ func (a *App) onSyncEvent(ev SyncEvent) {
 		a.mu.Lock()
 		a.connState = "disconnected"
 		a.mu.Unlock()
-		wailsruntime.EventsEmit(a.ctx, "room:error", friendly)
+		a.emitEvent("room:error", friendly)
 
 	case "error":
+		// Issue #18：error 现在带机器可读 code（FILE_MISMATCH / HOST_ONLY / INVALID_VERIFY_MODE）。
+		// 普通 error（如限流、bad json）仍然视为连接层错误；片源类错误不把连接标成断开。
+		msg, code := "", ""
+		switch v := ev.Data.(type) {
+		case map[string]interface{}:
+			msg, _ = v["message"].(string)
+			code, _ = v["code"].(string)
+		case string:
+			msg = v
+		}
+		if msg == "" {
+			msg = "服务器返回错误"
+		}
+		logf("recv error code=%q msg=%q", code, msg)
+		if code == CodeFileMismatch {
+			a.forcePausedForMismatch()
+			a.emitEvent("room:mismatch", map[string]interface{}{
+				"reason": msg,
+				"source": "server:" + code,
+				"code":   code,
+			})
+			a.emitEvent("room:error", msg)
+			return
+		}
+		if code != "" {
+			// HOST_ONLY / INVALID_VERIFY_MODE 等：只提示，不断开连接。
+			a.emitEvent("room:error", msg)
+			return
+		}
 		a.mu.Lock()
 		a.connState = "disconnected"
 		a.mu.Unlock()
-		wailsruntime.EventsEmit(a.ctx, "room:error", ev.Data)
+		a.emitEvent("room:error", msg)
 
 	case "closed":
 		// 只是"这条连接断了"，重连由同步层自己接手，界面先显示重连中
 		a.mu.Lock()
 		a.connState = "reconnecting"
 		a.mu.Unlock()
-		wailsruntime.EventsEmit(a.ctx, "room:closed", ev.Data)
+		a.emitEvent("room:closed", ev.Data)
 	}
 }
 
@@ -1229,12 +1547,23 @@ func (a *App) applyRemote(state string, pos, rate float64) {
 	a.mu.Lock()
 	p := a.player
 	prev := a.roomState
-	a.roomState = state
 	a.isPaused = state != "playing"
 	sc := a.sync
+	// Issue #18 双重拦截（跟随远端侧）：远端 sync "playing" 到来时，如果房间有参考片源且
+	// 自己这一行 fileMatch != "ok"（或任一在线成员不一致，播放当前就不该发生），
+	// 拒绝跟随播放——保持暂停并给出警告，不向房间回报 playing。
+	blocked := state == "playing" && a.isSelfMismatchedLocked()
+	if blocked {
+		a.roomState = "paused"
+	} else {
+		a.roomState = state
+	}
 	a.mu.Unlock()
 
 	if p == nil {
+		if blocked {
+			a.notifyRemoteBlocked()
+		}
 		return
 	}
 	threshold := 1.5
@@ -1249,6 +1578,12 @@ func (a *App) applyRemote(state string, pos, rate float64) {
 	if err := p.SetRate(rate); err != nil {
 		logf("applyRemote 设置倍速 %.2f 失败: %v", rate, err)
 	}
+	if blocked {
+		logf("applyRemote: 远端要求播放，但本地片源未通过校验，保持暂停")
+		p.Pause()
+		a.notifyRemoteBlocked()
+		return
+	}
 	if state == "playing" {
 		p.Play()
 	} else {
@@ -1260,14 +1595,46 @@ func (a *App) applyRemote(state string, pos, rate float64) {
 	}
 }
 
+// notifyRemoteBlocked 远端请求播放被本地片源校验拦下时的界面提示/事件（不碰播放器）。
+func (a *App) notifyRemoteBlocked() {
+	a.mu.Lock()
+	reason := a.playBlockReasonLocked()
+	a.isPaused = true
+	a.mu.Unlock()
+	if reason == "" {
+		reason = "片源校验未通过，无法播放"
+	}
+	a.emitEvent("player:paused", true)
+	a.emitEvent("room:mismatch", map[string]interface{}{
+		"reason": reason,
+		"source": "remoteSync",
+	})
+	a.emitEvent("room:error", reason)
+}
+
+// forcePausedForMismatch 服务端判定片源不一致（error{code:"FILE_MISMATCH"} 或
+// sync{state:"paused",reason:"fileMismatch"}）时强制本地保持暂停。
+func (a *App) forcePausedForMismatch() {
+	a.mu.Lock()
+	p := a.player
+	a.isPaused = true
+	a.roomState = "paused"
+	a.mu.Unlock()
+	if p != nil {
+		p.Pause()
+	}
+	a.emitEvent("player:paused", true)
+}
+
 func validRemoteRate(rate float64) bool {
 	return rate > 0 && rate < 8 && !math.IsNaN(rate) && !math.IsInf(rate, 0)
 }
 
 // trySendFileInfo 只有 WebSocket 实际写入成功后才设置 fileSent。
 // 无效时长或发送失败都会保留 false，使后续 duration/重连路径仍能补发。
-func (a *App) trySendFileInfo(sc *SyncClient, name string, size int64, dur float64) {
-	if sc == nil || !sc.SetFileInfo(name, size, dur) {
+// Issue #18：fileInfo 携带 Quick Hash（LoadVideo 时算好），strict 模式下服务端据此判定一致性。
+func (a *App) trySendFileInfo(sc *SyncClient, name string, size int64, dur float64, fileHash string) {
+	if sc == nil || !sc.SetFileInfo(name, size, dur, fileHash) {
 		return
 	}
 	a.mu.Lock()
@@ -1293,10 +1660,10 @@ func (a *App) onPlayerEvent(name string, v interface{}) {
 			a.videoDur = f
 			sc := a.sync
 			sent := a.fileSent
-			vname, vsize := a.videoName, a.videoSize
+			vname, vsize, vhash := a.videoName, a.videoSize, a.videoHash
 			a.mu.Unlock()
 			if sc != nil && !sent {
-				a.trySendFileInfo(sc, vname, vsize, f)
+				a.trySendFileInfo(sc, vname, vsize, f, vhash)
 			}
 		}
 	case "volume":
@@ -1315,6 +1682,15 @@ func (a *App) onPlayerEvent(name string, v interface{}) {
 		st := a.roomState
 		sc := a.sync
 		a.mu.Unlock()
+
+		// Issue #18 双重拦截（本地直按 / 外部解除暂停）：mpv 被直接取消暂停（b=false）时，
+		// 若房间有参考片源且任一成员 fileMatch != "ok"，立刻强制暂停回去，绝不 broadcast play。
+		if !b {
+			if reason := a.playBlockReason(); reason != "" {
+				a.blockPlay(reason, "playerUnpause")
+				return
+			}
+		}
 
 		a.setPaused(b)
 		if sc == nil || st == "" {
@@ -1363,7 +1739,7 @@ func (a *App) setPaused(v bool) {
 	a.mu.Lock()
 	a.isPaused = v
 	a.mu.Unlock()
-	wailsruntime.EventsEmit(a.ctx, "player:paused", v)
+	a.emitEvent("player:paused", v)
 }
 
 // ---------- 日志 ----------
