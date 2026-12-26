@@ -37,6 +37,19 @@
             android:textColor="@color/text_primary"
             android:textSize="15sp" />
 
+        <!-- issue #12：全屏时在顶部控制栏显示当前真实时间（随控制栏一起显隐） -->
+        <TextClock
+            android:id="@+id/controllerClock"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:fontFamily="monospace"
+            android:format12Hour="HH:mm"
+            android:format24Hour="HH:mm"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/controllerRoomBadge"
             android:layout_width="wrap_content"
@@ -222,6 +235,18 @@
         android:layout_gravity="bottom"
         android:background="@drawable/scrim_bottom" />
 
+    <!-- issue #11：音量弹层打开时的全屏透明遮罩。
+         它盖住整个画面并按在 controllerBottomBar 之前，所以能先于 gestureLayer
+         吃掉点击/双击/横滑 seek/上下滑音量与亮度；点它只关闭 voicePanel，
+         不会触发播放/暂停或跳进度。默认 gone，由 voicePanel 的开关状态驱动。 -->
+    <View
+        android:id="@+id/voicePanelBackdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/controllerBottomBar"
         android:layout_width="match_parent"
@@ -244,6 +269,8 @@
             android:layout_height="wrap_content"
             android:layout_marginBottom="4dp"
             android:background="@drawable/bg_card"
+            android:clickable="true"
+            android:focusable="true"
             android:orientation="vertical"
             android:paddingStart="12dp"
             android:paddingTop="8dp"
@@ -296,6 +323,27 @@
                 android:layout_height="wrap_content"
                 android:contentDescription="@string/voice_volume_label"
                 android:max="200"
+                android:progress="100"
+                android:progressTint="@color/brand_light"
+                android:thumbTint="@color/brand_light" />
+
+            <!-- issue #11：视频音量（ExoPlayer.volume 0–100%，独立于语音开关，
+                 语音关掉时也能调）。滑杆在 voicePanel 里，调它不会误触底层视频控制。 -->
+            <TextView
+                android:id="@+id/videoVolumeLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="@string/video_volume_default"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <SeekBar
+                android:id="@+id/videoVolumeSeek"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:contentDescription="@string/video_volume_label"
+                android:max="100"
                 android:progress="100"
                 android:progressTint="@color/brand_light"
                 android:thumbTint="@color/brand_light" />

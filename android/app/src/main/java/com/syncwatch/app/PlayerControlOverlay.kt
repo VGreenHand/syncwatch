@@ -12,6 +12,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
+import android.widget.TextClock
 import android.widget.TextView
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -46,6 +47,8 @@ class PlayerControlOverlay @JvmOverloads constructor(
         fun onToggleVoiceEnabled(on: Boolean)
         /** issue #6 / #7：语音通话音量 0–200% */
         fun onVoiceVolumeChange(pct: Int)
+        /** issue #11：视频音量 0–100%（ExoPlayer.volume） */
+        fun onVideoVolumeChanged(pct: Int)
         fun onResumeReset()
         fun onResumeFollow()
     }
@@ -56,6 +59,7 @@ class PlayerControlOverlay @JvmOverloads constructor(
     private val bottomBar: View
     private val centerControls: View
     private val titleView: TextView
+    private val clock: TextClock
     private val roomBadge: TextView
     private val btnBack: ImageButton
     private val btnPlayPause: ImageButton
@@ -67,11 +71,15 @@ class PlayerControlOverlay @JvmOverloads constructor(
     private val btnVoice: ImageButton
     private val btnVoiceMute: ImageButton
     private val btnVoiceVolume: ImageButton
+    /** issue #11：音量弹层打开时盖住整个画面的透明遮罩（拦截底层手势） */
+    private val voicePanelBackdrop: View
     private val voicePanel: View
     private val voicePanelState: TextView
     private val voiceSwitch: android.widget.Switch
     private val voiceVolumeLabel: TextView
     private val voiceVolumeSeek: SeekBar
+    private val videoVolumeLabel: TextView
+    private val videoVolumeSeek: SeekBar
     private val btnSpeed: TextView
     private val seekBar: SeekBar
     private val currentTime: TextView
@@ -102,6 +110,8 @@ class PlayerControlOverlay @JvmOverloads constructor(
     private var voicePanelOpen = false
     /** 防止"由代码回填开关状态"再次触发 listener 造成回环 */
     private var suppressVoiceSwitchCallback = false
+    /** issue #11：代码回填视频音量滑杆时不再回调 listener */
+    private var suppressVideoVolumeCallback = false
     private var resumeChoiceVisible = false
     private var speed = 1.0f
     /** v1.0：平板态。成员按钮只在"手机 + 全屏"出现（平板成员常列在右栏，P0-A4）。 */
@@ -114,6 +124,7 @@ class PlayerControlOverlay @JvmOverloads constructor(
         bottomBar = findViewById(R.id.controllerBottomBar)
         centerControls = findViewById(R.id.centerControls)
         titleView = findViewById(R.id.controllerTitle)
+        clock = findViewById(R.id.controllerClock)
         roomBadge = findViewById(R.id.controllerRoomBadge)
         btnBack = findViewById(R.id.btnControllerBack)
         btnPlayPause = findViewById(R.id.btnPlayPause)
@@ -125,11 +136,14 @@ class PlayerControlOverlay @JvmOverloads constructor(
         btnVoice = findViewById(R.id.btnVoice)
         btnVoiceMute = findViewById(R.id.btnVoiceMute)
         btnVoiceVolume = findViewById(R.id.btnVoiceVolume)
+        voicePanelBackdrop = findViewById(R.id.voicePanelBackdrop)
         voicePanel = findViewById(R.id.voicePanel)
         voicePanelState = findViewById(R.id.voicePanelState)
         voiceSwitch = findViewById(R.id.voiceSwitch)
         voiceVolumeLabel = findViewById(R.id.voiceVolumeLabel)
         voiceVolumeSeek = findViewById(R.id.voiceVolumeSeek)
+        videoVolumeLabel = findViewById(R.id.videoVolumeLabel)
+        videoVolumeSeek = findViewById(R.id.videoVolumeSeek)
         btnSpeed = findViewById(R.id.btnSpeed)
         seekBar = findViewById(R.id.playerSeekBar)
         currentTime = findViewById(R.id.currentTime)
@@ -149,7 +163,12 @@ class PlayerControlOverlay @JvmOverloads constructor(
             revealControls()
             listener?.onBack()
         }
+        // issue #11：遮罩会先于 gestureLayer 吃到点击；点它只收起弹层，不触发暂停/播放/跳转。
+        voicePanelBackdrop.setOnClickListener {
+            setVoicePanelVisible(false)
+        }
         btnPlayPause.setOnClickListener {
+            if (voicePanelOpen) return@setOnClickListener
             revealControls()
             listener?.onTogglePlay()
         }
@@ -205,6 +224,18 @@ class PlayerControlOverlay @JvmOverloads constructor(
 
             override fun onStopTrackingTouch(bar: SeekBar?) = scheduleAutoHide()
         })
+        videoVolumeSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser || suppressVideoVolumeCallback) return
+                videoVolumeLabel.text =
+                    context.getString(R.string.video_volume_label) + " $progress%"
+                listener?.onVideoVolumeChanged(progress)
+            }
+
+            override fun onStartTrackingTouch(bar: SeekBar?) = cancelAutoHide()
+
+            override fun onStopTrackingTouch(bar: SeekBar?) = scheduleAutoHide()
+        })
         btnResumeReset.setOnClickListener { listener?.onResumeReset() }
         btnResumeFollow.setOnClickListener { listener?.onResumeFollow() }
         roomBadge.setOnClickListener {
@@ -236,6 +267,8 @@ class PlayerControlOverlay @JvmOverloads constructor(
                 scheduleAutoHide()
             }
         })
+        // issue #11：弹层打开时进度条的触摸一律消费掉，防止误触改进度。
+        seekBar.setOnTouchListener { _, _ -> voicePanelOpen }
 
         setFullscreen(false)
         updatePlayIcon()
@@ -276,10 +309,31 @@ class PlayerControlOverlay @JvmOverloads constructor(
         voiceVolumeSeek.isEnabled = enabled
     }
 
-    /** 展开/收起语音小面板（内含语音开关 + 通话音量滑杆）。 */
+    /**
+     * issue #11：回填「视频音量」滑杆与百分比文案（由 MainActivity 单向驱动，不回调 listener）。
+     * 与语音开关无关：语音关着时也能调视频音量。
+     */
+    fun setVideoVolume(pct: Int) {
+        val safe = pct.coerceIn(0, 100)
+        videoVolumeLabel.text = context.getString(R.string.video_volume_label) + " $safe%"
+        if (videoVolumeSeek.progress != safe) {
+            suppressVideoVolumeCallback = true
+            videoVolumeSeek.progress = safe
+            suppressVideoVolumeCallback = false
+        }
+    }
+
+    /**
+     * 展开/收起语音小面板（内含语音开关 + 通话音量滑杆 + 视频音量滑杆）。
+     *
+     * issue #11：展开时打开全屏透明遮罩 voicePanelBackdrop，把底层 gestureLayer 的
+     * 点击/双击/横滑 seek/上下滑音量亮度全部挡住，同时屏蔽播放键与进度条，
+     * 取消自动隐藏；收起时撤掉遮罩并恢复 scheduleAutoHide()。
+     */
     fun setVoicePanelVisible(visible: Boolean) {
         voicePanelOpen = visible
         voicePanel.visibility = if (visible) View.VISIBLE else View.GONE
+        voicePanelBackdrop.visibility = if (visible) View.VISIBLE else View.GONE
         if (visible) {
             cancelAutoHide()
         } else if (isPlaying && !isBuffering && !isScrubbing && !isPanelOpen && !isLocked) {
@@ -342,11 +396,12 @@ class PlayerControlOverlay @JvmOverloads constructor(
         isBuffering = buffering
         durationMs = duration.coerceAtLeast(0L)
         updatePlayIcon()
-        if (playing && !buffering && !isScrubbing && !isPanelOpen) {
+        // issue #11：弹层打开期间不自动隐藏
+        if (playing && !buffering && !isScrubbing && !isPanelOpen && !voicePanelOpen) {
             scheduleAutoHide()
         } else {
             cancelAutoHide()
-            if (!isLocked && !isPanelOpen) revealControls()
+            if (!isLocked && !isPanelOpen && !voicePanelOpen) revealControls()
         }
     }
 
@@ -372,6 +427,8 @@ class PlayerControlOverlay @JvmOverloads constructor(
 
     fun setFullscreen(fullscreen: Boolean) {
         isFullscreen = fullscreen
+        // issue #12：全屏顶部控制栏显示当前真实时间（随控制栏整体显隐）
+        clock.visibility = if (fullscreen) VISIBLE else GONE
         roomBadge.visibility = if (fullscreen) VISIBLE else GONE
         btnLock.visibility = if (fullscreen) VISIBLE else GONE
         // v1.0：平板没有成员抽屉（成员常列在右栏），所以成员按钮在平板上恒 GONE；
@@ -411,7 +468,7 @@ class PlayerControlOverlay @JvmOverloads constructor(
         isPanelOpen = open
         if (open) {
             cancelAutoHide()
-        } else if (isPlaying && !isBuffering && !isScrubbing) {
+        } else if (isPlaying && !isBuffering && !isScrubbing && !voicePanelOpen) {
             scheduleAutoHide()
         }
     }

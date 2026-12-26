@@ -9,9 +9,12 @@
 <img alt="windows" src="https://img.shields.io/badge/Windows-mpv%20IPC-0078D4">
 <img alt="android" src="https://img.shields.io/badge/Android-Kotlin%20%2B%20Media3-3DDC84">
 <a href="https://github.com/the-shop/mitnc/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/badge/License-MITNC--1.0-red.svg"></a>
+<img alt="stable" src="https://img.shields.io/badge/stable-v1.0.3-2ea44f">
 </p>
 
-**当前版本：[v1.0.3](https://github.com/yangnicejin/syncwatch/releases/tag/v1.0.3)** · [下载最新版](https://github.com/yangnicejin/syncwatch/releases) · [更新日志](CHANGELOG.md) · [全部文档](docs/)
+**当前版本：[v1.0.4](https://github.com/yangnicejin/syncwatch/releases/tag/v1.0.4)** · **稳定版（Stable）：[v1.0.3](https://github.com/yangnicejin/syncwatch/releases/tag/v1.0.3)** · [下载最新版](https://github.com/yangnicejin/syncwatch/releases) · [更新日志](CHANGELOG.md) · [全部文档](docs/)
+
+> **Stable 稳定版说明**：`v1.0.3` 标记为功能冻结的稳定基线，适合只求稳定、不追新功能的用户；`v1.0.4` 为其后的 Android 体验增强版（本地诊断日志导出、音量弹层视频音量与防误触、全屏系统时间），想用这些新功能可安装 `v1.0.4`。两条版本线均已发布完整客户端包，服务端与同步协议完全没有差异。
 
 ## 一句话
 
@@ -63,9 +66,9 @@ curl http://127.0.0.1:8995/health   # {"status":"ok","rooms":0}
 
 | 平台 | 下载 | 说明 |
 |---|---|---|
-| Windows 推荐 | `syncwatch-windows-gui-v1.0.3.zip` | 图形版，含 mpv + WebView2 安装程序，解压双击「开始一起看.bat」 |
+| Windows 推荐 | `syncwatch-windows-gui-v1.0.4.zip` | 图形版，含 mpv + WebView2 安装程序，解压双击「开始一起看.bat」 |
 | Windows 排障 | `syncwatch-windows-portable.zip` | 控制台版，日志直白 |
-| Android | `syncwatch-android-v1.0.3-release.apk` | Android 7.0+，正式签名（v2+v3），versionCode 14 |
+| Android | `syncwatch-android-v1.0.4-release.apk` | Android 7.0+，正式签名（v2+v3），versionCode 15 |
 
 > 公开包**不含服务器地址**：首次运行自己填（exe 同目录放 `server.txt` 写 `你的IP:8995`，或 Android 表单里填）。图形版需要 WebView2 运行时（Win10/11 一般自带，包内安装器兜底）。私用包（含地址、解压即用）由维护者另外点对点分发。
 
