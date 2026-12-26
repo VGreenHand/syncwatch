@@ -23,6 +23,7 @@ import {
   SetVideoRect,
   SetVolume,
   ShowVideoHost,
+  SwitchVideo,
   ToggleFullscreen,
   TogglePlay,
 } from '../wailsjs/go/main/App'
@@ -46,8 +47,8 @@ import {
 } from './room-code'
 // Issue #18：片源一致性纯逻辑（与 server/main.go、gui/app.go 同口径；node --test 可直接覆盖）
 import {
-  badMembers as verifyBadMembers, isHost as verifyIsHost, isHostMember, memberMatch,
-  playBlockReason as verifyPlayBlockReason, selfMismatched as verifySelfMismatched, verifyModeLabel,
+  badMembers as verifyBadMembers, isHost as verifyIsHost, isHostMember, isSwitchWaiting, memberMatch,
+  playBlockReason as verifyPlayBlockReason, selfMismatched as verifySelfMismatched, switchActionLabel, verifyModeLabel,
 } from './verify'
 import type { VerifyMode } from './verify'
 
@@ -58,6 +59,8 @@ type Panel = null | 'members' | 'settings' | 'logs'
 type Member = {
   name: string; state: string; file?: string; duration?: number; online: boolean
   size?: number; fileHash?: string; fileMatch?: string; isHost?: boolean
+  /** Issue #16：成员最近一次对齐的房间片源世代 */
+  videoEpoch?: number
 }
 type Video = { path: string; name: string; size: number }
 type Notice = { id: number; text: string; kind: 'info' | 'warn' | 'error' }
@@ -134,8 +137,14 @@ export default function App() {
   const [refFile, setRefFile] = useState('')
   const [refDuration, setRefDuration] = useState(0)
   const [refHash, setRefHash] = useState('')
+  // Issue #16：房间片源世代 / 最近一次切换参考片源的人（hello / members 下发）
+  const [videoEpoch, setVideoEpoch] = useState(0)
+  const [refSwitcher, setRefSwitcher] = useState('')
   const [myName, setMyName] = useState('')
   const [mismatchNotice, setMismatchNotice] = useState('')
+  // Issue #16：收到别人 switchVideo 通知后的醒目横幅（由 room:videoSwitched 写入，选片成功后清掉）
+  const [switchNotice, setSwitchNotice] = useState<{ operator: string; file: string; videoEpoch: number } | null>(null)
+  const switchNoticeTimer = useRef<number>(0)
   const [pos, setPos] = useState(0)
   const [dur, setDur] = useState(0)
   const [paused, setPaused] = useState(true)
@@ -521,7 +530,22 @@ export default function App() {
     if (typeof d.refFile === 'string') setRefFile(d.refFile)
     if (typeof d.refDuration === 'number') setRefDuration(d.refDuration)
     if (typeof d.refHash === 'string') setRefHash(d.refHash)
+    // Issue #16：片源世代 / 最近切换者（hello / members / GetState 都带）
+    if (typeof d.videoEpoch === 'number') setVideoEpoch(d.videoEpoch)
+    if (typeof d.refSwitcher === 'string') setRefSwitcher(d.refSwitcher)
   }, [])
+
+  /** Issue #16：收到远端 switchVideo 通知后展示醒目横幅（语音/连接不断开） */
+  const showSwitchNotice = useCallback((d: any) => {
+    const operator = String(d?.operator || '有成员')
+    const file = String(d?.file || '')
+    const epoch = typeof d?.videoEpoch === 'number' ? d.videoEpoch : 0
+    setSwitchNotice({ operator, file, videoEpoch: epoch })
+    toast(`${operator} 切换了新视频${file ? `「${file}」` : ''}，请选择对应本地视频（语音保持不断开）`, 'warn')
+    window.clearTimeout(switchNoticeTimer.current)
+    // 横幅保留较久：等用户真正选完片（fileMatch 变 ok）或超时才消失，避免一闪而过
+    switchNoticeTimer.current = window.setTimeout(() => setSwitchNotice(null), 45000)
+  }, [toast])
 
   // 房间与播放器事件
   useEffect(() => {
@@ -578,12 +602,18 @@ export default function App() {
       }),
       EventsOn('room:members', (m: any) => {
         // Issue #18：members 事件现在是 {members, host, verifyMode, refFile, refSize, refDuration, refHash}
+        // Issue #16：还带 videoEpoch / refSwitcher
         if (Array.isArray(m)) {
           setMembers(m) // 兼容旧载荷
         } else if (m && Array.isArray(m.members)) {
           setMembers(m.members)
           applyRoomMeta(m)
         }
+      }),
+      EventsOn('room:videoSwitched', (d: any) => {
+        // Issue #16：别的成员发起了 switchVideo（房间已重置 paused@0，自己变 pending）
+        // 只提示 + 引导选片；不断开语音/连接
+        showSwitchNotice(d)
       }),
       EventsOn('room:mismatch', (d: any) => {
         // Issue #18：Go 侧双拦截 / 服务端自动暂停的统一提示
@@ -617,12 +647,15 @@ export default function App() {
       }),
       EventsOn('player:loaded', (v: any) => {
         if (v?.path) setVideo({ path: v.path, name: v.name, size: v.size })
+        // Issue #16：换片后本地时长/位置归零，等新片的时间事件再刷新（避免显示上一部片的旧进度）
+        setDur(0)
+        setPos(0)
       }),
       EventsOn('player:paused', (p: boolean) => setPaused(Boolean(p))),
       EventsOn('player:exited', () => toast('播放器已退出', 'warn')),
     ]
     return () => offs.forEach((off) => off())
-  }, [roomInput, server, toast, applyRoomMeta])
+  }, [roomInput, server, toast, applyRoomMeta, showSwitchNotice])
 
   // 轮询状态：进度显示不依赖事件推送，避免漏事件导致时间不动
   useEffect(() => {
@@ -824,6 +857,23 @@ export default function App() {
     }
   }
 
+  /**
+   * Issue #16 房内换片：不离开房间、不断开语音。
+   * Go 侧负责弹文件框、IPC loadfile、按决策发 switchVideo / fileInfo、并推送 player:loaded。
+   * 用户取消对话框时 Go 返回 nil，一切照旧。
+   */
+  const switchVideo = async () => {
+    setError('')
+    try {
+      await SwitchVideo()
+      setMismatchNotice('')
+      // 选片成功后横幅交给 members 广播里的 fileMatch 状态决定（见 switchBannerVisible）
+      LogMsg('[switch] 已请求房内换片（不断开语音）')
+    } catch (e: any) {
+      toast(String(e), 'error')
+    }
+  }
+
   const doSeek = async (v: number) => {
     setPos(v)
     try { await Seek(v) } catch (e: any) { toast(String(e), 'error') }
@@ -955,6 +1005,11 @@ export default function App() {
     setRefDuration(0)
     setRefHash('')
     setMismatchNotice('')
+    // Issue #16：换片相关状态属于上一个房间，离房清空
+    setVideoEpoch(0)
+    setRefSwitcher('')
+    setSwitchNotice(null)
+    window.clearTimeout(switchNoticeTimer.current)
   }
 
   // 播放页键盘快捷键：空格播放/暂停，左右快进快退，上下调音量，
@@ -1043,13 +1098,19 @@ export default function App() {
   // 判定逻辑统一在 verify.ts（node --test 直接覆盖），这里只做 React 状态适配。
   const me = (myName || name).trim()
   const verifyState = useMemo(
-    () => ({ host, verifyMode: (verifyMode === 'lenient' ? 'lenient' : 'strict') as VerifyMode, refFile, refDuration, refHash, members, myName: me }),
-    [host, verifyMode, refFile, refDuration, refHash, members, me],
+    () => ({ host, verifyMode: (verifyMode === 'lenient' ? 'lenient' : 'strict') as VerifyMode, refFile, refDuration, refHash, members, myName: me, videoEpoch, refSwitcher }),
+    [host, verifyMode, refFile, refDuration, refHash, members, me, videoEpoch, refSwitcher],
   )
   const roomHasRef = refHash !== '' || refDuration > 0
   const badMembers = useMemo(() => verifyBadMembers(verifyState), [verifyState])
   const playBlocked = badMembers.length > 0
   const selfMismatch = verifySelfMismatched(verifyState)
+  // Issue #16：自己是否在"等待重新选片"（换片后 pending / mismatch）→ 按钮文案随之变化
+  const switchWaiting = isSwitchWaiting(verifyState)
+  const switchLabel = switchActionLabel(verifyState)
+  const isSwitcher = refSwitcher !== '' && refSwitcher === me
+  // 换片通知横幅：自己已经重新选片对齐（ok）后就该自动消失
+  const switchBannerVisible = switchNotice !== null && switchWaiting
   const modeLabel = verifyModeLabel(verifyState.verifyMode)
   const isHost = verifyIsHost(verifyState)
   const badSummary = badMembers.map((m) => `${m.name}（${memberMatch(m) === 'mismatch' ? '不一致' : '待校验'}）`).join('、')
@@ -1292,6 +1353,13 @@ export default function App() {
                   : '或请房主切换为「仅校验时长」。'}
               </div>
               <div className="mismatch-actions">
+                {/* Issue #16：直接「选择匹配视频 / 切换视频」——Go 侧按决策只发 fileInfo 对齐或 switchVideo，
+                    绝不断开房间 / 语音 */}
+                <button className="btn sm primary" data-switch="banner"
+                  title="重新选择本地视频，不会离开房间，语音不断开"
+                  onClick={() => { void switchVideo() }}>
+                  <IconFilm size={14} /> {switchLabel}
+                </button>
                 {!selfMismatch && (
                   <button className="icon-btn" title="重新选择本地视频"
                     onClick={pickVideo}>
@@ -1310,6 +1378,25 @@ export default function App() {
                     切回严格校验（哈希）
                   </button>
                 )}
+              </div>
+            </div>
+          </div>
+        )}
+        {/* Issue #16：别人发起了房内换片——别人选好的新视频你本地不一定有，这里明确告知并引导选片（语音不断开） */}
+        {!playBlocked && switchBannerVisible && switchNotice && (
+          <div className="mismatch-banner soft switch-banner" role="alert" data-switch="notice">
+            <div className="mismatch-icon"><IconFilm size={22} /></div>
+            <div className="mismatch-main">
+              <div className="mismatch-title">房间切换了新视频</div>
+              <div className="mismatch-line">
+                <b>{switchNotice.operator}</b> 切换了新视频
+                {switchNotice.file ? <>「<b className="mono">{switchNotice.file}</b>」</> : ''}，请选择对应本地视频（语音保持不断开）
+              </div>
+              <div className="mismatch-actions">
+                <button className="btn sm primary" data-switch="notice-btn"
+                  onClick={() => { void switchVideo() }}>
+                  <IconFilm size={14} /> {switchLabel}
+                </button>
               </div>
             </div>
           </div>
@@ -1346,6 +1433,12 @@ export default function App() {
             <span className="dur-chip mono">{fmtTime(pos)} / {fmtTime(dur)}</span>
           </div>
           <div className="top-actions">
+            {/* Issue #16：房内换片（不断开房间与语音）——自己 ok / 是切换者时显示「切换视频」，
+                换片后自己 pending/mismatch 时显示「选择匹配视频」 */}
+            <button className="btn sm switch-btn" data-switch="header" title="在房间内换一部视频，不会离开房间，语音不断开"
+              onClick={() => { void switchVideo() }}>
+              <IconFilm size={14} /> {switchLabel}
+            </button>
             {/* issue #9：播放期间一键置顶（状态落盘，重启沿用） */}
             <button className={`icon-btn ${alwaysOnTop ? 'on' : ''}`}
               data-window="always-on-top"

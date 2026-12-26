@@ -720,6 +720,15 @@
                     android:layout_marginTop="14dp"
                     android:text="全屏观看" />
 
+                <!-- Issue #16：房内换片（不离开房间、不断开语音）。竖屏/平板右栏入口，全屏用控制条顶栏入口。 -->
+                <Button
+                    android:id="@+id/btnPanelSwitchVideo"
+                    style="@style/Widget.Sync.Button.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/action_switch_video" />
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -929,6 +938,20 @@
                     android:text="@string/action_export_diagnostics"
                     android:textColor="@color/brand_light"
                     android:textSize="12sp" />
+
+                <!-- Issue #16：房内换片（不离开房间、不断开语音） -->
+                <TextView
+                    android:id="@+id/btnDrawerSwitchVideo"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:background="@drawable/bg_btn_secondary"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="@string/action_switch_video"
+                    android:textColor="@color/brand_light"
+                    android:textSize="13sp" />
             </LinearLayout>
         </FrameLayout>
 

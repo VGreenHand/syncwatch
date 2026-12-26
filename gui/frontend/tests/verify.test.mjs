@@ -14,11 +14,13 @@ import {
   badMembers,
   isHost,
   isHostMember,
+  isSwitchWaiting,
   memberMatch,
   playBlocked,
   playBlockReason,
   roomHasRef,
   selfMismatched,
+  switchActionLabel,
   verifyModeLabel,
 } from '../src/verify.ts'
 
@@ -140,4 +142,64 @@ test('严格模式：哈希不同（即使时长相同）→ 服务端判 mismat
   }
   assert.equal(playBlocked(state), true)
   assert.ok(playBlockReason(state).includes('B'))
+})
+
+/* ---------- Issue #16：房内换片（switchVideo / 对齐提示文案） ---------- */
+
+test('isSwitchWaiting：自己 pending / mismatch 且房间有参考 → 等待中（「选择匹配视频」）', () => {
+  const pendingSelf = {
+    host: 'A', verifyMode: 'strict', refFile: 'new.mkv', refDuration: 7200, refHash: HASH_A,
+    videoEpoch: 2, refSwitcher: 'A',
+    members: [m('A', 'ok', { isHost: true, videoEpoch: 2 }), m('B', 'pending', { videoEpoch: 1 })],
+    myName: 'B',
+  }
+  assert.equal(isSwitchWaiting(pendingSelf), true)
+  assert.equal(switchActionLabel(pendingSelf), '选择匹配视频')
+
+  const mismatchSelf = {
+    ...pendingSelf,
+    members: [m('A', 'ok', { isHost: true }), m('B', 'mismatch')],
+  }
+  assert.equal(isSwitchWaiting(mismatchSelf), true)
+  assert.equal(switchActionLabel(mismatchSelf), '选择匹配视频')
+})
+
+test('isSwitchWaiting：自己 ok / 自己是 refSwitcher / 房间无参考 → 非等待（「切换视频」）', () => {
+  const okSelf = {
+    host: 'A', verifyMode: 'strict', refFile: 'new.mkv', refDuration: 7200, refHash: HASH_A,
+    videoEpoch: 2, refSwitcher: 'A',
+    members: [m('A', 'ok', { isHost: true }), m('B', 'ok')],
+    myName: 'B',
+  }
+  assert.equal(isSwitchWaiting(okSelf), false)
+  assert.equal(switchActionLabel(okSelf), '切换视频')
+
+  // 自己是最近一次切换者（refSwitcher === myName）：成员行 ok → 仍是「切换视频」，可再次发起换片
+  const switcherSelf = {
+    ...okSelf,
+    refSwitcher: 'B',
+    members: [m('A', 'ok', { isHost: true }), m('B', 'ok')],
+  }
+  assert.equal(isSwitchWaiting(switcherSelf), false)
+  assert.equal(switchActionLabel(switcherSelf), '切换视频')
+
+  // 房间无参考片源（旧房间 / 尚未有人上报）：不等待，按普通换片处理
+  const noRef = {
+    host: 'A', verifyMode: 'strict', refFile: '', refDuration: 0, refHash: '', members: [m('B', 'mismatch')], myName: 'B',
+  }
+  assert.equal(isSwitchWaiting(noRef), false)
+  assert.equal(switchActionLabel(noRef), '切换视频')
+
+  // 成员列表里没有自己（旧服务器 / 尚未上报）：不误判为等待
+  const noSelf = { ...okSelf, myName: 'Z' }
+  assert.equal(isSwitchWaiting(noSelf), false)
+})
+
+test('isSwitchWaiting：仅凭 refDuration（旧房间无 refHash）也参与判定；没写 myName 返回 false', () => {
+  const durOnly = {
+    host: 'A', verifyMode: 'lenient', refFile: 'movie.mkv', refDuration: 7200, refHash: '',
+    members: [m('A', 'ok', { isHost: true }), m('B', 'pending')], myName: 'B',
+  }
+  assert.equal(isSwitchWaiting(durOnly), true)
+  assert.equal(isSwitchWaiting({ ...durOnly, myName: '' }), false)
 })

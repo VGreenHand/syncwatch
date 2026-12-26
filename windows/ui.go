@@ -166,6 +166,25 @@ func printMemberList(ms []MemberInfo, verifyMode string) {
 	}
 }
 
+// printRuntimeCommandsHint 运行期可用的 stdin 指令提示（进房后打印一次）。
+func printRuntimeCommandsHint() {
+	fmt.Println(dim("  运行中可在本窗口输入："))
+	fmt.Println(dim("    switch <视频路径>        房内换片（不离开房间、不断语音；路径带空格时用双引号）"))
+	fmt.Println(dim("    mode strict | lenient    切换片源校验模式（仅房主）"))
+}
+
+// printSwitchVideoNotice 房内有人换片后的醒目提示（紫框）：暂停并定位到 0，请用户选择对应视频。
+func printSwitchVideoNotice(detail string) {
+	line := strings.Repeat("=", 50)
+	fmt.Println()
+	fmt.Println(magenta(line))
+	fmt.Println(magenta("  [换片] " + detail))
+	fmt.Println(magenta("  房间已暂停并回到片头；房间连接与语音保持不变。"))
+	fmt.Println(magenta("  示例：switch \"D:\\movies\\ep 02.mkv\""))
+	fmt.Println(magenta(line))
+	fmt.Println()
+}
+
 // printFileMismatchWarning 在房间级片源校验未通过时打印醒目警告（红框 + 成员 + 模式）。
 func printFileMismatchWarning(detail string) {
 	line := strings.Repeat("!", 50)

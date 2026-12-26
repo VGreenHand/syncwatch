@@ -38,6 +38,7 @@ export namespace main {
 	    fileMatch?: string;
 	    isHost?: boolean;
 	    online: boolean;
+	    videoEpoch?: number;
 
 	    static createFrom(source: any = {}) {
 	        return new MemberInfo(source);
@@ -54,6 +55,7 @@ export namespace main {
 	        this.fileMatch = source["fileMatch"];
 	        this.isHost = source["isHost"];
 	        this.online = source["online"];
+	        this.videoEpoch = source["videoEpoch"];
 	    }
 	}
 

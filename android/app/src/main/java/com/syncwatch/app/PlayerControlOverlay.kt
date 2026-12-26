@@ -51,8 +51,10 @@ class PlayerControlOverlay @JvmOverloads constructor(
         fun onVideoVolumeChanged(pct: Int)
         fun onResumeReset()
         fun onResumeFollow()
-        /** Issue #18：片源不一致横幅上的「更换片源」 */
+        /** Issue #18：片源不一致横幅上的「更换片源」（Issue #16：改为房内换片，不离开房间） */
         fun onChangeFile() {}
+        /** Issue #16：顶栏「切换视频」——房内换片（不离开房间、不断开语音） */
+        fun onSwitchVideo() {}
     }
 
     var listener: Listener? = null
@@ -70,6 +72,8 @@ class PlayerControlOverlay @JvmOverloads constructor(
     private val btnLock: ImageButton
     private val btnMembers: ImageButton
     private val btnFullscreen: ImageButton
+    /** Issue #16：顶栏「切换视频」按钮（房内换片） */
+    private val btnSwitchVideo: TextView
     private val btnVoice: ImageButton
     private val btnVoiceMute: ImageButton
     private val btnVoiceVolume: ImageButton
@@ -140,6 +144,7 @@ class PlayerControlOverlay @JvmOverloads constructor(
         btnLock = findViewById(R.id.btnControllerLock)
         btnMembers = findViewById(R.id.btnControllerMembers)
         btnFullscreen = findViewById(R.id.btnFullscreen)
+        btnSwitchVideo = findViewById(R.id.btnControllerSwitchVideo)
         btnVoice = findViewById(R.id.btnVoice)
         btnVoiceMute = findViewById(R.id.btnVoiceMute)
         btnVoiceVolume = findViewById(R.id.btnVoiceVolume)
@@ -200,6 +205,10 @@ class PlayerControlOverlay @JvmOverloads constructor(
         btnFullscreen.setOnClickListener {
             revealControls()
             listener?.onToggleFullscreen()
+        }
+        btnSwitchVideo.setOnClickListener {
+            revealControls()
+            listener?.onSwitchVideo()
         }
         btnSpeed.setOnClickListener {
             revealControls()
@@ -409,12 +418,20 @@ class PlayerControlOverlay @JvmOverloads constructor(
      * 横幅在控制器根布局里、不在显隐的 topBar/bottomBar 容器内，所以全屏 / 非全屏 / 控制层自动隐藏 /
      * 锁屏时都保持可见；只要有成员不一致就显示，且不会随自动隐藏消失。
      */
-    fun setFileMismatchBanner(visible: Boolean, title: String = "", detail: String = "") {
+    fun setFileMismatchBanner(
+        visible: Boolean,
+        title: String = "",
+        detail: String = "",
+        actionText: String = ""
+    ) {
         fileMismatchBannerActive = visible
         fileMismatchBanner.visibility = if (visible) VISIBLE else GONE
         if (visible) {
             val heading = title.ifBlank { context.getString(R.string.file_mismatch_banner_title) }
             fileMismatchBannerText.text = if (detail.isBlank()) heading else "$heading\n$detail"
+            fileMismatchChangeButton.text = actionText.ifBlank {
+                context.getString(R.string.file_mismatch_banner_action)
+            }
         }
     }
 

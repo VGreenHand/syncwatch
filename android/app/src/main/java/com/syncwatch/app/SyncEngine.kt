@@ -11,6 +11,15 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
+/** Issue #16：最近一次 fileInfo / switchVideo 上报快照（供播放器 READY 后补报 duration）。 */
+data class FileInfoSnapshot(
+    val name: String,
+    val duration: Double,
+    val size: Long,
+    val fileHash: String,
+    val pending: Boolean
+)
+
 /**
  * 同步引擎：WebSocket 信令 <-> ExoPlayer 桥接
  */
@@ -52,6 +61,14 @@ class SyncEngine(
         fun onVerifyStateChanged(state: RoomVerifyState, members: List<MemberInfo>) {}
         /** 本地播放或跟随远端播放被片源校验拦截时回调（reason 面向用户）。 */
         fun onFileMismatchBlocked(reason: String) {}
+
+        // ---- Issue #16 房内换片 ----
+        /**
+         * 其他成员发起了 switchVideo：房间已重置为 paused @ 0，本机播放器已由 SyncEngine
+         * 暂停并跳到 0。operator=发起者昵称，file=新参考文件名，videoEpoch=新片源世代。
+         * 连接与语音不断开，由用户重新选片后发 fileInfo 对齐。
+         */
+        fun onRemoteVideoSwitched(operator: String, file: String, videoEpoch: Int) {}
     }
 
     companion object {
@@ -262,6 +279,39 @@ class SyncEngine(
                 if (syncSuspended) {
                     rememberSnapshot(state, sanitizeSnapshotPos(pos), rate)
                     roomState = state
+                    return
+                }
+                // Issue #16 房内换片：其他成员 switchVideo 的广播（sync{state:"paused", position:0,
+                // reason:"switchVideo", operator, file, videoEpoch}）。只是"被通知"：
+                //   - 取消待选的"复位/跟随"，房间状态按服务端为准置为 paused @ snap 0；
+                //   - 本地播放器回到 0 秒并暂停（位置防护在此不适用：换片就是要回片头）；
+                //   - 通知 UI 提示"X 切换了新视频「file」，请选择对应本地视频"；
+                //   - 绝不断开 WebSocket / 语音，也不改参考（参考由随后的 members 下发）。
+                if (reason == "switchVideo") {
+                    val switchedFile = m.optString("file")
+                    val switchedEpoch = m.optInt("videoEpoch", 0).let { if (it > 0) it else verifyState.videoEpoch }
+                    awaitingResumeChoice = false
+                    alignPending = false
+                    pendingStart = false
+                    roomState = "paused"
+                    rememberSnapshot("paused", 0.0, rate)
+                    suppress(800)
+                    player.pause(0.0)
+                    player.seekTo(0.0)
+                    // 先乐观更新参考文件名 / 世代（members 马上会带着完整 ref* 覆盖），
+                    // 避免 banner 在 members 到达前仍显示旧参考名。
+                    if (switchedFile.isNotBlank() || switchedEpoch > verifyState.videoEpoch) {
+                        verifyState = verifyState.copy(
+                            refFile = switchedFile.ifBlank { verifyState.refFile },
+                            videoEpoch = maxOf(verifyState.videoEpoch, switchedEpoch)
+                        )
+                    }
+                    diagnostics.event(
+                        "signaling",
+                        "recv sync switchVideo op=$operator file=$switchedFile epoch=$switchedEpoch"
+                    )
+                    listener.onVerifyStateChanged(verifyState, latestMembers)
+                    listener.onRemoteVideoSwitched(operator, switchedFile, switchedEpoch)
                     return
                 }
                 val stateChanged = roomState != state
@@ -661,6 +711,42 @@ class SyncEngine(
         send(Protocol.fileInfo(name, duration, size, fileHash))
     }
 
+    /**
+     * Issue #16 房内换片：发送 switchVideo（不离开房间、不断开语音）。
+     * 服务端 videoEpoch++、把房间参考换成发起者的新片源（refSwitcher=自己）、房间重置 paused @ 0，
+     * 并向其他在线成员广播 sync{reason:"switchVideo"} + members（他们变 pending）。
+     * 同时缓存 lastFile*，重连后 replayFileInfoIfPending 用最近一次片源信息恢复（服务端按同文件更新参考）。
+     * duration 未知时传 0：由调用方在播放器 READY 后补发 fileInfo 更新 refDuration（docs §13.3）。
+     */
+    fun sendSwitchVideo(name: String, duration: Double, size: Long = 0L, fileHash: String = "") {
+        lastFileName = name
+        lastFileSize = size
+        lastFileDuration = duration
+        lastFileHash = fileHash
+        fileInfoPending = true
+        suppress(600)
+        send(Protocol.switchVideo(name, duration, size, fileHash))
+    }
+
+    /**
+     * Issue #16 房内换片：最近一次上报（fileInfo / switchVideo）的片源信息，供 UI 在
+     * 播放器 READY 后补报 duration 用。返回 null 表示还没有上报过。
+     */
+    fun lastFileInfoReply(): FileInfoSnapshot? {
+        if (!fileInfoPending && lastFileName.isEmpty() && lastFileHash.isEmpty() && lastFileDuration <= 0.0) {
+            return null
+        }
+        return FileInfoSnapshot(lastFileName, lastFileDuration, lastFileSize, lastFileHash, fileInfoPending)
+    }
+
+    /**
+     * Issue #16 房内换片：用户选好新视频后，按 docs §13.5 决策发 switchVideo 还是只发 fileInfo。
+     * 等价于 [shouldInitiateRoomSwitch]（直接取 SyncEngine 最近一次 hello / members 的
+     * verifyState 与成员列表）；未进房 / 未收到 hello 时房间没有参考，返回 true。
+     */
+    fun shouldInitiateRoomSwitch(): Boolean =
+        shouldInitiateRoomSwitch(verifyState, latestMembers, playerName)
+
     /** Issue #18：仅房主可发送；非房主由服务端回 error{code:"HOST_ONLY"}。 */
     fun sendRoomConfig(verifyMode: String) {
         Log.i(TAG, "sendRoomConfig verifyMode=$verifyMode")
@@ -684,6 +770,12 @@ class SyncEngine(
 
     /** 房间是否已具备可校验的参考片源（refHash 非空或 refDuration > 0）。 */
     fun hasReferenceFile(): Boolean = verifyState.hasReference()
+
+    /** Issue #16：房间是否已建立参考片源（refHash / refDuration / refFile 任一非空，与服务端 roomHasRef 同口径）。 */
+    fun hasRoomReference(): Boolean = verifyState.hasRoomRef()
+
+    /** 当前连接使用的昵称（判断"自己"那一行 / refSwitcher 是否是自己）。 */
+    fun selfName(): String = playerName
 
     /**
      * Issue #18 房间级拦截：房间有参考片源时，只要有任意在线成员 fileMatch != "ok"

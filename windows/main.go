@@ -66,9 +66,15 @@ type Msg struct {
 	RefSize     int64   `json:"refSize,omitempty"`
 	RefDuration float64 `json:"refDuration,omitempty"`
 	RefHash     string  `json:"refHash,omitempty"`
+	// 以下为 Issue #16 房内换片字段（与服务端 Msg 完全对齐）。
+	// VideoEpoch 房间片源世代：每次 switchVideo 递增，随 hello / members / sync 下发。
+	VideoEpoch int `json:"videoEpoch,omitempty"`
+	// RefSwitcher 最近一次设置/切换房间参考片源的成员昵称，随 hello / members 下发。
+	RefSwitcher string `json:"refSwitcher,omitempty"`
 	// Code 机器可读错误码（"FILE_MISMATCH"、"HOST_ONLY" 等）。
 	Code string `json:"code,omitempty"`
-	// Reason 仅 sync 携带："fileMismatch" 表示片源不一致触发的自动暂停/拦截回弹。
+	// Reason 仅 sync 携带："fileMismatch" 表示片源不一致触发的自动暂停/拦截回弹；
+	// "switchVideo" 表示房内换片（state:"paused", position:0, file:新参考文件名, videoEpoch:新世代）。
 	Reason  string       `json:"reason,omitempty"`
 	Members []MemberInfo `json:"members,omitempty"`
 	// Created 仅 hello 携带：true=本次新建了房间，false=加入了已存在的房间
@@ -127,8 +133,10 @@ type MemberInfo struct {
 	FileHash string  `json:"fileHash,omitempty"`
 	// FileMatch 片源一致性："ok" / "mismatch" / "pending"（Issue #18）。
 	FileMatch string `json:"fileMatch,omitempty"`
-	IsHost    bool   `json:"isHost,omitempty"`
-	Online    bool   `json:"online"`
+	// VideoEpoch 该成员最近一次对齐（fileInfo / switchVideo）的房间片源世代（Issue #16）。
+	VideoEpoch int  `json:"videoEpoch,omitempty"`
+	IsHost     bool `json:"isHost,omitempty"`
+	Online     bool `json:"online"`
 }
 
 // 片源校验模式与错误码常量（与 server/main.go 保持一致）。
@@ -223,6 +231,18 @@ func (c *MpvClient) cmd(args ...interface{}) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	data, _ := json.Marshal(map[string]interface{}{"command": args})
+	_, err := c.conn.Write(append(data, '\n'))
+	return err
+}
+
+// cmdAsync 发送带 reply_userdata 的命令但不等待 mpv 返回。
+// 用于 Issue #16 的 loadfile：mpv 播放新文件后会立刻触发文件探测（下一帧起才回复），
+// 若用同步请求/应答等待，后面的 set_property pause 会被卡住且可能超过 get_property 超时。
+// 这里不等 reply_userdata，mpv 完成 loadfile 后回执会被 readLoop 当作 pending 缺失而忽略。
+func (c *MpvClient) cmdAsync(replyUserdata int, args ...interface{}) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	data, _ := json.Marshal(map[string]interface{}{"command": args, "reply_userdata": replyUserdata})
 	_, err := c.conn.Write(append(data, '\n'))
 	return err
 }
@@ -324,6 +344,9 @@ var (
 	// joined 表示已经成功收到过服务器 hello（重连时据此判断是"重连"还是"首次进房"）。
 	joined   atomic.Bool
 	filePath string
+	// fileStateMu 保护 filePath 与"本地文件哈希/大小 + fileInfo 去重快照"的原子更新
+	// （房内换片后后台补报 fileInfo 会读取当前 filePath/hash）。
+	fileStateMu sync.Mutex
 
 	// 收到 hello 前忽略本地事件（避免 mpv 初始 --pause 触发误广播）
 	helloOnce sync.Once
@@ -367,6 +390,9 @@ var (
 	fileInfoMu      sync.Mutex
 	lastFileInfo    fileInfoSnapshot
 	hasLastFileInfo bool
+	// fileInfoGen 去重快照的"世代"：换片（resetFileInfoCache）时递增，
+	// 让进房时排队的 500ms 延迟 sendFileInfo 自动作废。
+	fileInfoGen uint64
 
 	// 房间级校验状态（由 hello / members 更新，由 verifyMu 保护）。
 	verifyMu sync.RWMutex
@@ -383,6 +409,14 @@ var (
 	myFileMatch string
 	// mismatchedNames 在线成员中 fileMatch != "ok" 的昵称列表。
 	mismatchedNames []string
+	// ---------- Issue #16：房内换片状态 ----------
+	// videoEpoch 房间当前片源世代（随 hello / members / sync 更新）。
+	videoEpoch int
+	// refSwitcher 最近一次设置/切换房间参考片源的成员昵称。
+	refSwitcher string
+	// switchPromptedEpoch 上一次打印"换片后请重新选片"提示时的片源世代（同一世代防抖，
+	// 避免 sync(switchVideo) 与随后的 members 各打一遍醒目提示；0 表示尚未提示）。
+	switchPromptedEpoch int
 )
 
 // fileInfoSnapshot 记录上次发送的 fileInfo 内容，用于避免重复发送。
@@ -403,6 +437,8 @@ type verifyStateSnapshot struct {
 	RefSize         int64
 	MyFileMatch     string
 	MismatchedNames []string
+	VideoEpoch      int
+	RefSwitcher     string
 }
 
 // hasRef 房间是否已建立参考片源：参考有哈希或有时长（与服务端 refReadyForPlay 口径一致）。
@@ -460,6 +496,8 @@ func getVerifyState() verifyStateSnapshot {
 		RefDuration: refDuration,
 		RefSize:     refSize,
 		MyFileMatch: myFileMatch,
+		VideoEpoch:  videoEpoch,
+		RefSwitcher: refSwitcher,
 	}
 	if len(mismatchedNames) > 0 {
 		s.MismatchedNames = append([]string(nil), mismatchedNames...)
@@ -518,6 +556,13 @@ func updateVerifyStateFromMsg(m Msg) verifyStateSnapshot {
 		refHash = normalizeFileHash(m.RefHash)
 		refDuration = m.RefDuration
 		refSize = m.RefSize
+		// Issue #16：房间片源世代与最近切换者（旧服务端不携带 → 保持原值，不清空）。
+		if m.VideoEpoch > 0 {
+			videoEpoch = m.VideoEpoch
+		}
+		if m.RefSwitcher != "" {
+			refSwitcher = m.RefSwitcher
+		}
 	}
 	if len(m.Members) > 0 || m.Type == "hello" || m.Type == "members" {
 		mismatchedNames = onlineMismatched(m.Members)
@@ -537,6 +582,8 @@ func updateVerifyStateFromMsg(m Msg) verifyStateSnapshot {
 		RefDuration: refDuration,
 		RefSize:     refSize,
 		MyFileMatch: myFileMatch,
+		VideoEpoch:  videoEpoch,
+		RefSwitcher: refSwitcher,
 	}
 	if len(mismatchedNames) > 0 {
 		s.MismatchedNames = append([]string(nil), mismatchedNames...)
@@ -556,6 +603,9 @@ func resetVerifyState() {
 	refSize = 0
 	myFileMatch = ""
 	mismatchedNames = nil
+	videoEpoch = 0
+	refSwitcher = ""
+	switchPromptedEpoch = 0
 	verifyMu.Unlock()
 	fileInfoMu.Lock()
 	hasLastFileInfo = false
@@ -773,6 +823,357 @@ func handleFileMismatchSync(m Msg) {
 	}
 }
 
+// ---------- 房内换片（Issue #16） ----------
+
+// ReasonSwitchVideo 是 sync 的 reason 值：房间内有人发起 switchVideo（换片）。
+// 收到它的成员应暂停并把播放器定位到 0，再等用户选新片（只发 fileInfo 对齐，不再发 switchVideo）。
+const ReasonSwitchVideo = "switchVideo"
+
+// switchVideoSettle 是换片后抑制本地事件回声的窗口：
+// mpv 的 loadfile / seek 0 / pause 会触发 pause、seek 等本地事件，必须屏蔽掉，
+// 否则会误发 pause/seek/play 把房间位置或状态带偏。
+const switchVideoSettle = 1200 * time.Millisecond
+
+// shouldInitiateSwitchVideo 判断用户主动选了新视频时应该发 switchVideo（发起换片）
+// 还是 fileInfo（对齐当前房间参考）。规则（docs/02-同步协议.md §13.5）：
+//   - 自己当前不是 "ok"（pending 或 mismatch），且房间已有参考、且参考不是自己切换的
+//     （refSwitcher != myName）→ false：只发 fileInfo 对齐新参考，不重置全房间、不递增 videoEpoch；
+//   - 其余情况（自己 ok、自己就是 refSwitcher、房间还没有参考）→ true：发 switchVideo。
+func shouldInitiateSwitchVideo(myName string) bool {
+	vs := getVerifyState()
+	if vs.MyFileMatch != "ok" && vs.hasRef() && vs.RefSwitcher != myName {
+		return false
+	}
+	return true
+}
+
+// handleSwitchVideoSync 处理 sync{state:"paused", position:0, reason:"switchVideo"}：
+// 别的成员发起了房内换片。只暂停并把 mpv 定位到 0（不断开房间/语音连接），
+// 打印醒目提示让用户用 switch <新视频路径> 选对应视频（之后只发 fileInfo 对齐）。
+func handleSwitchVideoSync(m Msg) {
+	// 先抑制回声：pause / seek 事件推到"已暂停@0"状态，不被当成用户操作上报。
+	progSeekUntil.Store(time.Now().Add(switchVideoSettle).UnixMilli())
+	roomState.Store("paused")
+	lastGoodPos.Store(0.0)
+	lastReportedSeek.Store(0.0)
+	resetSeekReporting()
+	// 记录新片源世代与切换者（sync 只携带 file / videoEpoch / operator，
+	// 不带 refSize/refDuration/refHash —— 完整参考明细以随后到达的 members 广播为准）。
+	// 参考文件变化时先清掉旧参考明细，避免把旧片的 duration/hash 误当成新片的。
+	verifyMu.Lock()
+	if m.VideoEpoch > 0 {
+		videoEpoch = m.VideoEpoch
+	}
+	if m.Operator != "" {
+		refSwitcher = m.Operator
+	}
+	if m.File != "" && m.File != refFile {
+		refFile = m.File
+		refDuration = 0
+		refSize = 0
+		refHash = ""
+	}
+	verifyMu.Unlock()
+	// 自己尚未为新片源对齐（pending），防抖：同一世代对 members 的"待重新选片"提示只打一次。
+	verifyMu.Lock()
+	myFileMatch = "pending"
+	promptedEpoch := 0
+	switch {
+	case m.VideoEpoch > 0:
+		promptedEpoch = m.VideoEpoch
+	case videoEpoch > 0:
+		promptedEpoch = videoEpoch
+	default:
+		promptedEpoch = -1 // -1 = 尚无世代信息的旧服务端
+	}
+	alreadyPrompted := switchPromptedEpoch == promptedEpoch && promptedEpoch != 0
+	switchPromptedEpoch = promptedEpoch
+	verifyMu.Unlock()
+	if mpv != nil {
+		mpv.cmd("set_property", "pause", true)
+		mpv.cmd("seek", 0, "absolute")
+	}
+	who := m.Operator
+	if who == "" {
+		who = "其他成员"
+	}
+	file := m.File
+	if file == "" {
+		file = getVerifyState().RefFile
+	}
+	if file == "" {
+		file = "（未知文件）"
+	}
+	if alreadyPrompted {
+		// 同一世代的 members 广播重复触发：只打印一条简短提示。
+		log.Printf("%s %s 切换了新视频「%s」（世代 %d），请输入 switch <新视频路径> 选择对应视频",
+			magenta("[换片]"), who, file, promptedEpoch)
+		return
+	}
+	text := who + " 切换了新视频「" + file + "」，请输入 switch <新视频路径> 选择对应视频"
+	log.Printf("%s %s", magenta("[换片]"), text)
+	printSwitchVideoNotice(text)
+}
+
+// resetSeekReporting 清掉"本地 seek 上报进行中"标记（换片/对齐后旧的上报流程作废）。
+func resetSeekReporting() {
+	seekReporting.Store(false)
+}
+
+// notifyPendingSwitchPrompt 在 members 广播后发现"房间有参考、自己 pending（待重新选片）、
+// 且参考不是自己切换的"时，打印一次提示；同一片源世代只打印一次（与 handleSwitchVideoSync 共享防抖标记）。
+// 只在 videoEpoch > 1（房间确实换过片）时触发，兼容旧房间/旧服务端。
+func notifyPendingSwitchPrompt(vs verifyStateSnapshot) {
+	if vs.MyFileMatch != "pending" || !vs.hasRef() || vs.RefSwitcher == myName || vs.VideoEpoch <= 1 {
+		return
+	}
+	// 自己已选过新片源但服务端尚未把 members 刷回来：不重复提示。
+	if fileMatchesRef(vs) {
+		return
+	}
+	verifyMu.Lock()
+	if switchPromptedEpoch == vs.VideoEpoch {
+		verifyMu.Unlock()
+		return
+	}
+	switchPromptedEpoch = vs.VideoEpoch
+	verifyMu.Unlock()
+	who := vs.RefSwitcher
+	if who == "" {
+		who = "其他成员"
+	}
+	file := vs.RefFile
+	if file == "" {
+		file = "（未知文件）"
+	}
+	text := who + " 切换了新视频「" + file + "」，请输入 switch <新视频路径> 选择对应视频"
+	log.Printf("%s %s", magenta("[换片]"), text)
+	printSwitchVideoNotice(text)
+}
+
+// fileMatchesRef 本地片源是否已与房间参考一致（按当前校验模式：strict 比哈希，lenient 比时长）。
+func fileMatchesRef(vs verifyStateSnapshot) bool {
+	fileStateMu.Lock()
+	localFile := strings.ToLower(strings.TrimSpace(localHash()))
+	fileStateMu.Unlock()
+	if localFile == "" {
+		return false
+	}
+	if strings.EqualFold(vs.VerifyMode, VerifyModeLenient) {
+		return false // lenient 以时长为准，本地无法仅凭哈希判断已对齐
+	}
+	return vs.RefHash != "" && localFile == vs.RefHash
+}
+
+// currentDurationOf 读取指定 mpv 客户端当前已加载文件的时长（秒）；读不到返回 0。
+// 显式传客户端而不是读全局 mpv：后台补报会挂起等待，期间不能因为全局 mpv 被替换而读错播放器。
+func currentDurationOf(client *MpvClient) float64 {
+	if client == nil {
+		return 0
+	}
+	dur := client.getFloat("duration")
+	if dur <= 0 || math.IsNaN(dur) || math.IsInf(dur, 0) {
+		return 0
+	}
+	return dur
+}
+
+// waitForNewFileDurationOf 等 mpv 已切换到 path 并读出其时长：
+//  1. 先轮询 get_property path，直到它等于 path（loadfile 是异步的，path 变了才说明新文件已开始加载）；
+//  2. 再读 duration，读到 > 0 返回；超时返回 0。
+//
+// 不先确认 path 就直接读 duration 会拿到旧文件的时长 —— 换片后上报的时长就错了。
+// client 为 nil 时返回 0。
+func waitForNewFileDurationOf(client *MpvClient, path string, max time.Duration) float64 {
+	if client == nil {
+		return 0
+	}
+	deadline := time.Now().Add(max)
+	sawNewPath := false
+	for {
+		if !sawNewPath {
+			if cur, _ := client.get("path"); len(cur) > 0 {
+				var p string
+				if json.Unmarshal(cur, &p) == nil && p != "" {
+					// mpv 的 path 可能与传入路径大小写/分隔符不完全一致，按规范化比较。
+					if strings.EqualFold(filepath.Clean(p), filepath.Clean(path)) {
+						sawNewPath = true
+					}
+				}
+			}
+		}
+		if sawNewPath {
+			if dur := currentDurationOf(client); dur > 0 {
+				return dur
+			}
+		}
+		if !time.Now().Before(deadline) {
+			return 0
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// switchVideoResult 描述一次 performSwitchVideo 的结果，便于测试与日志。
+type switchVideoResult struct {
+	Path          string
+	File          string
+	Size          int64
+	Duration      float64
+	FileHash      string
+	Initiated     bool
+	Loaded        bool // 是否向 mpv 下发了 loadfile（mpv == nil 时不发）
+	DurationReady bool // 上报时是否已读到新片源时长；false 表示已安排 duration 读出后补 fileInfo
+}
+
+// performSwitchVideo 在房间内切换本地视频（Issue #16）：
+//  1. 校验路径是存在的普通文件，计算 Quick Hash 与大小；
+//  2. 按 shouldInitiateSwitchVideo 决定发 switchVideo（发起换片）还是 fileInfo（对齐房间参考）；
+//  3. 通过已有 mpv IPC 下发 loadfile <path> replace（不重启 mpv、不断开 WS/语音连接），
+//     立即 pause=true、把 lastGoodPos 归 0、更新本地文件/hash 状态；
+//  4. 读取新片源时长（最多等一小会儿）；仍读不到就先发 duration=0 的 switchVideo/fileInfo，
+//     等 mpv 的 duration 属性可读后补发一次 fileInfo（服务端对 refSwitcher 会更新 refDuration）。
+//  5. 返回结果，由调用方打印确认信息。
+func performSwitchVideo(rawPath string) (switchVideoResult, error) {
+	path := strings.TrimSpace(rawPath)
+	if path == "" {
+		return switchVideoResult{}, errors.New("请输入要切换的视频路径：switch <视频路径>")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return switchVideoResult{}, fmt.Errorf("找不到文件: %s", path)
+	}
+	if info.IsDir() {
+		return switchVideoResult{}, fmt.Errorf("这是一个文件夹，不是视频文件: %s", path)
+	}
+	initiate := shouldInitiateSwitchVideo(myName)
+	hash, size, err := computeQuickHashFile(path)
+	if err != nil {
+		return switchVideoResult{}, fmt.Errorf("计算片源哈希失败（%s）: %v", path, err)
+	}
+
+	res := switchVideoResult{Path: path, File: filepath.Base(path), Size: size, FileHash: hash, Initiated: initiate}
+
+	// 1. 先让 mpv 切到新文件（沿用已有 IPC 连接，不重启播放器、不重连 WS）。
+	if mpv != nil {
+		// 抑制窗口：loadfile 引发的 seek/pause 事件不要被当成用户操作上报。
+		progSeekUntil.Store(time.Now().Add(switchVideoSettle).UnixMilli())
+		roomState.Store("paused")
+		lastGoodPos.Store(0.0)
+		lastReportedSeek.Store(0.0)
+		resetSeekReporting()
+		// 用 cmdAsync + reply_userdata：mpv 播放新文件后立即进入探测，不等它回执，
+		// 才能马上把 pause=true 下发过去（否则新文件会先闪一下/放出声音）。
+		_ = mpv.cmdAsync(1, "loadfile", path, "replace")
+		_ = mpv.cmd("set_property", "pause", true)
+		res.Loaded = true
+		// 新片源立即对齐：lastGoodPos 归 0、本地文件/哈希状态更新为新片源。
+		progSeekUntil.Store(time.Now().Add(switchVideoSettle).UnixMilli())
+	}
+	fileStateMu.Lock()
+	filePath = path
+	setLocalFileHash(hash, size)
+	resetFileInfoCache()
+	fileStateMu.Unlock()
+
+	// 2. 读取时长：等 mpv 真正切到新文件（path 变化）并读出 duration，最多 ~1.2s。
+	//    不能直接读 duration —— loadfile 异步，读到的是旧文件的时长。
+	//    读不到就先发 duration=0，等 mpv 的 duration 迟到后补发 fileInfo
+	//    （服务端按 refSwitcher 更新 refDuration；对齐者补报自己的 fileInfo 以通过校验）。
+	dur := waitForNewFileDurationOf(mpv, path, 1200*time.Millisecond)
+	res.Duration = dur
+
+	// 3. 上报。switchVideo：房间参考更新为新片源并重置 paused@0；fileInfo：只对齐当前参考。
+	if initiate {
+		sendMsg(Msg{
+			Type:     "switchVideo",
+			File:     res.File,
+			Size:     size,
+			Duration: dur,
+			FileHash: hash,
+		})
+		progSeekUntil.Store(time.Now().Add(switchVideoSettle).UnixMilli())
+	} else {
+		sendFileInfoNow(Msg{
+			Type:     "fileInfo",
+			File:     res.File,
+			Size:     size,
+			Duration: dur,
+			FileHash: hash,
+		})
+		// 对齐房间参考：本地转为待服务端校验（随后 members 广播给出 ok/mismatch）。
+		verifyMu.Lock()
+		myFileMatch = "pending"
+		verifyMu.Unlock()
+	}
+	res.DurationReady = dur > 0
+	if dur <= 0 && mpv != nil {
+		// 时长还没读出来：在后台等 mpv 的 duration 就绪后补一次 fileInfo。
+		// 记下当前 WS 连接与 mpv 客户端：等待期间若已断线重连/换了连接/播放器，旧补报作废。
+		wsMu.Lock()
+		conn := ws
+		wsMu.Unlock()
+		client := mpv
+		go followUpFileInfoAfterSwitch(res, conn, client)
+	}
+	return res, nil
+}
+
+// followUpFileInfoAfterSwitch 在 switchVideo/fileInfo 的 duration=0 上报之后，
+// 等 mpv 把新文件时长读出来（最多 ~6s），补发一次 fileInfo 补齐 duration。
+// 该补报对服务端意味着：
+//   - 发起者是 refSwitcher 且世代已对齐 → 更新房间参考的 refDuration；
+//   - 对齐者 → 更新自己的 fileInfo，使 strict/lenient 校验能正常通过。
+func followUpFileInfoAfterSwitch(res switchVideoResult, conn *websocket.Conn, client *MpvClient) {
+	dur := waitForNewFileDurationOf(client, res.Path, 6*time.Second)
+	if dur <= 0 {
+		log.Printf("%s 仍未读到新片源时长（%s），可稍后重新输入 switch 重试", yellow("[警告]"), res.File)
+		return
+	}
+	fileStateMu.Lock()
+	stillCurrent := filePath == res.Path
+	fileStateMu.Unlock()
+	if !stillCurrent {
+		// 等待期间用户又切了别的文件：旧的补报作废。
+		return
+	}
+	// 连接已换（断线重连）或已关闭：旧的补报作废。
+	wsMu.Lock()
+	sameConn := ws != nil && ws == conn
+	wsMu.Unlock()
+	if !sameConn {
+		return
+	}
+	sendFileInfoNow(Msg{
+		Type:     "fileInfo",
+		File:     res.File,
+		Size:     res.Size,
+		Duration: dur,
+		FileHash: res.FileHash,
+	})
+	log.Printf("%s 已补报新片源时长 %.1fs（%s）", cyan("[换片]"), dur, res.File)
+}
+
+// resetFileInfoCache 清空 fileInfo 去重快照：换片后必须允许新片源的 fileInfo 正常发出。
+// 调用方需持有 fileStateMu（或确保没有并发的 sendFileInfo 快照）。
+func resetFileInfoCache() {
+	fileInfoMu.Lock()
+	hasLastFileInfo = false
+	lastFileInfo = fileInfoSnapshot{}
+	fileInfoGen++
+	fileInfoMu.Unlock()
+}
+
+// sendFileInfoNow 立即发送 fileInfo 并更新去重快照（不做 500ms 延时、不做相同内容跳过）。
+// 换片/对齐场景必须立刻上报新片源信息；去重快照同步更新，避免随后的定时 sendFileInfo 重复发。
+func sendFileInfoNow(m Msg) {
+	fileInfoMu.Lock()
+	lastFileInfo = fileInfoSnapshot{File: m.File, Size: m.Size, Duration: m.Duration, FileHash: m.FileHash}
+	hasLastFileInfo = true
+	fileInfoMu.Unlock()
+	sendMsg(m)
+}
+
 // handleServerError 处理服务端 error 消息：FILE_MISMATCH / HOST_ONLY 给出醒目提示。
 func handleServerError(m Msg) {
 	switch m.Code {
@@ -947,6 +1348,12 @@ func wsReadLoop() {
 				applyRemoteState("paused", m.Position, m.Rate, "片源不一致自动暂停")
 				continue
 			}
+			// Issue #16：别人发起了房内换片。只暂停并定位到 0，不断开房间/语音连接，
+			// 等用户用 switch <新视频路径> 选择对应视频（之后只发 fileInfo 对齐）。
+			if m.Reason == ReasonSwitchVideo {
+				handleSwitchVideoSync(m)
+				continue
+			}
 			applyRemoteState(m.State, m.Position, m.Rate, m.Operator+"操作")
 		case "forceSeek":
 			applyRemoteState(playStateOf(), m.Position, 0, "服务器纠偏")
@@ -955,6 +1362,9 @@ func wsReadLoop() {
 			printMemberList(m.Members, vs.VerifyMode)
 			log.Printf("%s %s", cyan("[成员]"), namesOf(m.Members))
 			logVerifyStatus(vs)
+			// Issue #16：房间已有新片源世代，而自己还没对齐（pending）且不是自己切换的
+			// → 提示用户用 switch <新视频路径> 选择对应视频（同一世代只提示一次）。
+			notifyPendingSwitchPrompt(vs)
 		case "join":
 			log.Printf("%s %s 加入了房间", green("[成员]"), m.Name)
 		case "leave":
@@ -1148,38 +1558,61 @@ func joinRoom(c *websocket.Conn) {
 
 // buildFileInfoSnapshot 组装当前要上报的 fileInfo 内容（大小取本地哈希时统计的值）。
 func buildFileInfoSnapshot() fileInfoSnapshot {
+	fileStateMu.Lock()
+	defer fileStateMu.Unlock()
+	return buildFileInfoSnapshotLocked()
+}
+
+// buildFileInfoSnapshotLocked 与 buildFileInfoSnapshot 相同，但要求调用方已持有 fileStateMu。
+func buildFileInfoSnapshotLocked() fileInfoSnapshot {
 	dur := 0.0
 	if mpv != nil {
 		dur = mpv.getFloat("duration")
 	}
+	fp := filePath
 	size := localFileSize.Load()
-	if size <= 0 && filePath != "" {
-		if st, err := os.Stat(filePath); err == nil {
+	hash := localHash()
+	if size <= 0 && fp != "" {
+		if st, err := os.Stat(fp); err == nil {
 			size = st.Size()
 		}
 	}
 	return fileInfoSnapshot{
-		File:     filepath.Base(filePath),
+		File:     filepath.Base(fp),
 		Size:     size,
 		Duration: dur,
-		FileHash: localHash(),
+		FileHash: hash,
 	}
 }
 
 // sendFileInfo 上报 fileInfo（含 Size / FileHash）。内容与上次发送完全一致时跳过，
 // 避免重复无意义的上报（服务端每轮 fileInfo 都会广播 members）。
 func sendFileInfo() {
+	// 每次调用都会推进世代：旧的延迟任务（进房时 JoinRoom 排的那份）自动作废，
+	// 避免它在之后的换片或新一次 sendFileInfo 之后再补发一份过时的 fileInfo。
+	fileInfoMu.Lock()
+	fileInfoGen++
+	gen := fileInfoGen
+	fileInfoMu.Unlock()
 	go func() {
 		time.Sleep(500 * time.Millisecond)
-		snap := buildFileInfoSnapshot()
+		fileStateMu.Lock()
 		fileInfoMu.Lock()
+		if gen != fileInfoGen {
+			fileInfoMu.Unlock()
+			fileStateMu.Unlock()
+			return
+		}
+		snap := buildFileInfoSnapshotLocked()
 		if hasLastFileInfo && snap == lastFileInfo {
 			fileInfoMu.Unlock()
+			fileStateMu.Unlock()
 			return
 		}
 		lastFileInfo = snap
 		hasLastFileInfo = true
 		fileInfoMu.Unlock()
+		fileStateMu.Unlock()
 		sendMsg(Msg{
 			Type:     "fileInfo",
 			File:     snap.File,
@@ -1250,7 +1683,98 @@ func applyVerifyModeCommand(line string) {
 	log.Printf("%s 已请求切换校验模式为：%s", cyan("[校验]"), verifyModeLabel(mode))
 }
 
-// startStdinCommandLoop 非阻塞读取 stdin 运行期指令（如 "mode strict" / "mode lenient"）。
+// parseSwitchCommand 解析运行期 stdin 指令 "switch <视频路径>"（大小写不敏感）。
+// 路径可以带双引号（支持带空格的路径，如 switch "D:\movies\ep 02.mkv"），
+// 也可以直接写裸路径（如 switch D:\movies\ep02.mkv，保留路径中的空格）。
+// 返回 (完整视频路径, true) 表示识别到合法的 switch 指令；"switch" 后无路径返回错误，
+// 其它输入返回 ("", false)（不是 switch 指令，交回给 mode 等其它处理器）。
+func parseSwitchCommand(line string) (string, bool) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return "", false
+	}
+	// 取第一个词（switch 本身），保留其后的原始内容（路径里可能有空格）。
+	low := strings.ToLower(trimmed)
+	const kw = "switch"
+	if !strings.HasPrefix(low, kw) {
+		return "", false
+	}
+	rest := trimmed[len(kw):]
+	if rest != "" && rest[0] != ' ' && rest[0] != '\t' && rest[0] != '"' {
+		// 例如 "switcher ..." 不是 switch 指令。
+		return "", false
+	}
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return "", false
+	}
+	// 带双引号的路径：去掉包裹的双引号（允许引号内带空格）。
+	if len(rest) >= 2 && rest[0] == '"' {
+		if end := strings.LastIndex(rest, "\""); end > 0 {
+			rest = rest[1:end]
+		} else {
+			rest = rest[1:]
+		}
+		rest = strings.TrimSpace(rest)
+	} else if strings.HasPrefix(rest, "\"") {
+		rest = strings.TrimSpace(strings.Trim(rest, `"`))
+	}
+	if rest == "" || rest == `""` {
+		return "", false
+	}
+	return rest, true
+}
+
+// isSwitchCommandLine 判断一行输入是否以 switch 指令开头（用于给出用法提示）。
+func isSwitchCommandLine(line string) bool {
+	low := strings.ToLower(strings.TrimSpace(line))
+	if !strings.HasPrefix(low, "switch") {
+		return false
+	}
+	rest := low[len("switch"):]
+	return rest == "" || rest[0] == ' ' || rest[0] == '\t' || rest[0] == '"'
+}
+
+// applySwitchCommand 处理运行期 "switch <视频路径>" 指令：校验文件、计算 Quick Hash、
+// 按客户端决策规则发 switchVideo（发起换片）或 fileInfo（对齐参考），并通过已有 mpv IPC
+// 下发 loadfile —— 全程不离开房间、不断开 WebSocket/语音连接。
+func applySwitchCommand(line string) {
+	path, ok := parseSwitchCommand(line)
+	if !ok {
+		if isSwitchCommandLine(line) {
+			log.Printf("%s 用法：switch <新视频路径>（路径带空格时用双引号括起来，如 switch \"D:\\movies\\ep 02.mkv\"）", yellow("[提示]"))
+		}
+		return
+	}
+	res, err := performSwitchVideo(path)
+	if err != nil {
+		log.Printf("%s %s", red("[换片失败]"), red(err.Error()))
+		return
+	}
+	if res.Initiated {
+		log.Printf("%s 已切换本地视频并通知全房间：%s（%d 字节，hash=%s）；房间已重置为暂停@0，其他成员会收到换片提示",
+			green("[换片]"), res.File, res.Size, shortHash(res.FileHash))
+	} else {
+		log.Printf("%s 已切换到房间当前参考片源：%s（%d 字节，hash=%s）；已上报对齐，等待服务端校验",
+			green("[换片]"), res.File, res.Size, shortHash(res.FileHash))
+	}
+	if res.Duration > 0 {
+		log.Printf("%s 新片源时长 %.1fs", cyan("[换片]"), res.Duration)
+	} else {
+		log.Printf("%s 新片源时长暂未读出，读出后会自动补报", yellow("[换片]"))
+	}
+}
+
+// handleStdinLine 分发一行运行期 stdin 指令：switch <视频路径> 或 mode strict|lenient。
+func handleStdinLine(line string) {
+	if isSwitchCommandLine(line) {
+		applySwitchCommand(line)
+		return
+	}
+	applyVerifyModeCommand(line)
+}
+
+// startStdinCommandLoop 非阻塞读取 stdin 运行期指令（如 "mode strict" / "mode lenient" / "switch <视频路径>"）。
 // stdin 被关闭或为管道时自动结束，不影响主流程。
 // 注意：readLine 交互阶段也读同一个 stdinReader，此循环必须在交互结束后才启动。
 func startStdinCommandLoop(in io.Reader) {
@@ -1258,7 +1782,7 @@ func startStdinCommandLoop(in io.Reader) {
 		sc := bufio.NewScanner(in)
 		sc.Buffer(make([]byte, 0, 4096), 64*1024)
 		for sc.Scan() {
-			applyVerifyModeCommand(sc.Text())
+			handleStdinLine(sc.Text())
 		}
 	}()
 }
@@ -1545,9 +2069,9 @@ func main() {
 
 	go wsReadLoop()
 
-	// 3.5 运行期 stdin 指令：仅房主可用 "mode strict" / "mode lenient" 切换校验模式。
-	// 交互输入阶段已结束，此时 stdin 只由这个循环读取；管道/关闭时自动结束。
-	fmt.Println(dim("  运行中可在本窗口输入 mode strict 或 mode lenient（仅房主）切换片源校验模式"))
+	// 3.5 运行期 stdin 指令：switch <视频路径> 房内换片（Issue #16，不断开房间/语音）；
+	// mode strict|lenient 切换片源校验模式（仅房主）。交互输入阶段已结束，此时 stdin 只由这个循环读取；管道/关闭时自动结束。
+	printRuntimeCommandsHint()
 	startStdinCommandLoop(os.Stdin)
 
 	// 4. 心跳

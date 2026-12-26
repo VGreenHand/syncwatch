@@ -40,6 +40,9 @@ type MemberInfo struct {
 	FileMatch string `json:"fileMatch,omitempty"`
 	IsHost    bool   `json:"isHost,omitempty"`
 	Online    bool   `json:"online"`
+	// Issue #16 房内换片：该成员最近一次对齐的房间片源世代（0 = 尚未上报；
+	// 落后于房间 videoEpoch 时 fileMatch 为 "pending"，需要重新选片并 fileInfo）。
+	VideoEpoch int `json:"videoEpoch,omitempty"`
 }
 
 // 片源校验模式（Issue #18），与服务端 server/main.go 的 VerifyMode* 常量一致。
@@ -149,6 +152,12 @@ type Msg struct {
 	Code        string  `json:"code,omitempty"`
 	Reason      string  `json:"reason,omitempty"`
 
+	// —— Issue #16 房内换片：片源世代 / 最近切换者 ——
+	// VideoEpoch 房间片源世代（随 hello / members 下发；switchVideo 触发的 sync 也带它）。
+	// RefSwitcher 最近一次设置/切换房间参考片源的成员昵称（随 hello / members 下发）。
+	VideoEpoch  int    `json:"videoEpoch,omitempty"`
+	RefSwitcher string `json:"refSwitcher,omitempty"`
+
 	// v1.0 语音：服务端未配置 LIVEKIT_* 时这两个字段不会出现（omitempty），
 	// 客户端只解析透传，绝不因为字段缺失改变房间语义。
 	VoiceUrl   string `json:"voiceUrl,omitempty"`
@@ -194,7 +203,10 @@ type SyncClient struct {
 	refSize      int64
 	refDuration  float64
 	refHash      string
-	closed       bool
+	// Issue #16 房内换片：房间片源世代 / 最近切换者（受 mu 保护）。
+	videoEpoch  int
+	refSwitcher string
+	closed      bool
 	reconnecting bool
 	retryCount   int
 
@@ -419,6 +431,7 @@ func (c *SyncClient) handle(m Msg) {
 		voiceOn := c.voiceURL != "" && c.voiceToken != ""
 		verifyMode, host := c.verifyMode, c.host
 		refFile, refSize, refDur, refHash := c.refFile, c.refSize, c.refDuration, c.refHash
+		videoEpoch, refSwitcher := c.videoEpoch, c.refSwitcher
 		c.mu.Unlock()
 
 		// token 内容绝不进日志，只记长度，够排障且不泄漏。
@@ -444,6 +457,8 @@ func (c *SyncClient) handle(m Msg) {
 			"refSize":     refSize,
 			"refDuration": refDur,
 			"refHash":     refHash,
+			"videoEpoch":  videoEpoch,
+			"refSwitcher": refSwitcher,
 		})
 
 	case "sync":
@@ -460,17 +475,29 @@ func (c *SyncClient) handle(m Msg) {
 		state := m.State
 		reason := m.Reason
 		rate := c.rate
+		// Issue #16：switchVideo 触发的 sync 携带新参考文件名与新世代；
+		// 收到它意味着房间参考已经变了，本地缓存也要跟着更新。
+		file := m.File
+		epoch := m.VideoEpoch
+		if epoch > 0 && epoch > c.videoEpoch {
+			c.videoEpoch = epoch
+		}
+		if reason == "switchVideo" && file != "" {
+			c.refFile = file
+		}
 		c.mu.Unlock()
 
 		if reason == "" {
 			reason = "sync" // 兼容旧字段语义：普通状态变更的 reason 仍是 "sync"
 		}
 		c.emit("state", map[string]interface{}{
-			"state":    state,
-			"position": pos,
-			"rate":     rate,
-			"operator": op,
-			"reason":   reason,
+			"state":      state,
+			"position":   pos,
+			"rate":       rate,
+			"operator":   op,
+			"reason":     reason,
+			"file":       file,
+			"videoEpoch": epoch,
 		})
 
 	case "forceSeek":
@@ -495,9 +522,11 @@ func (c *SyncClient) handle(m Msg) {
 		c.applyRoomMetaLocked(m)
 		verifyMode, host := c.verifyMode, c.host
 		refFile, refSize, refDur, refHash := c.refFile, c.refSize, c.refDuration, c.refHash
+		videoEpoch, refSwitcher := c.videoEpoch, c.refSwitcher
 		c.mu.Unlock()
 		// Issue #18：members 同时携带房间级房主 / 校验模式 / 参考片源。
-		// 载荷保持 map（members / host / verifyMode / ref*），前端按字段读取。
+		// Issue #16：还携带片源世代 videoEpoch 与最近切换者 refSwitcher。
+		// 载荷保持 map（members / host / verifyMode / ref* / videoEpoch / refSwitcher），前端按字段读取。
 		c.emit("members", map[string]interface{}{
 			"members":     m.Members,
 			"host":        host,
@@ -506,6 +535,8 @@ func (c *SyncClient) handle(m Msg) {
 			"refSize":     refSize,
 			"refDuration": refDur,
 			"refHash":     refHash,
+			"videoEpoch":  videoEpoch,
+			"refSwitcher": refSwitcher,
 		})
 
 	case "join":
@@ -539,6 +570,9 @@ func (c *SyncClient) applyRoomMetaLocked(m Msg) {
 	c.refSize = m.RefSize
 	c.refDuration = m.RefDuration
 	c.refHash = m.RefHash
+	// Issue #16：片源世代 / 最近切换者（旧服务器不下发时保持零值）。
+	c.videoEpoch = m.VideoEpoch
+	c.refSwitcher = m.RefSwitcher
 }
 
 // handleJoinError 处理服务端显式拒绝进房（Issue #17）：
@@ -606,6 +640,14 @@ func (c *SyncClient) RoomVerifyMeta() (host, verifyMode, refFile string, refSize
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.host, c.verifyMode, c.refFile, c.refSize, c.refDuration, c.refHash
+}
+
+// RoomVideoMeta 返回最近一次 hello / members 下发的片源世代与最近切换者（Issue #16）。
+// 未进房或旧版服务器时为 0 / ""。
+func (c *SyncClient) RoomVideoMeta() (videoEpoch int, refSwitcher string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.videoEpoch, c.refSwitcher
 }
 
 // VoiceConfig 返回最近一次 hello 下发的语音接入信息（未配置语音时两者皆为空串）。
@@ -709,6 +751,34 @@ func (c *SyncClient) SetFileInfo(name string, size int64, dur float64, fileHash 
 		return false
 	}
 	return true
+}
+
+// SwitchVideo 发送房内换片（Issue #16）：{"type":"switchVideo","file":..,"size":..,"duration":..,"fileHash":..}。
+// 服务端据此 videoEpoch++、把房间参考换成发起者的新片源（refSwitcher=发起者）、房间重置
+// paused@0，并向其他在线成员广播 sync{reason:"switchVideo"} + members（他们变 pending）。
+// 服务端要求至少 file / 合法 fileHash / duration>0 三者之一（hasValidSwitchFile），
+// 这里只在三者全缺时本地直接返回错误，避免打扰服务器。
+// duration=0（mpv 还没读出时长）时仍会发送，随后由调用方在 duration 事件到达后补发
+// fileInfo 更新 refDuration（见 docs §13.3 发起者后续补报）。
+// 与 SetFileInfo 一样缓存 lastFile/lastSize/lastDur/lastHash 供重连重放。
+func (c *SyncClient) SwitchVideo(name string, size int64, dur float64, fileHash string) error {
+	hash := normalizeFileHash(fileHash) // 去空白转小写，非法值置空（等价于未上报）
+	validDur := dur > 0 && !math.IsNaN(dur) && !math.IsInf(dur, 0)
+	if strings.TrimSpace(name) == "" && hash == "" && !validDur {
+		return fmt.Errorf("switchVideo 需要有效的片源信息（file/fileHash/duration）")
+	}
+	if !validDur {
+		dur = 0
+	}
+	c.mu.Lock()
+	c.lastFile, c.lastDur, c.lastSize, c.lastHash = name, dur, size, hash
+	c.mu.Unlock()
+	if err := c.send(Msg{Type: "switchVideo", File: name, Size: size, Duration: dur, FileHash: hash}); err != nil {
+		logf("switchVideo 发送失败: %v", err)
+		return err
+	}
+	logf("send switchVideo file=%q size=%d dur=%.1f hash=%s", name, size, dur, hash)
+	return nil
 }
 
 // SendRoomConfig 发送房间级配置（Issue #18：仅房主可修改校验模式）。

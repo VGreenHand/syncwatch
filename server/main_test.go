@@ -994,3 +994,359 @@ func TestRoomConfigHostOnlyAndModeSwitch(t *testing.T) {
 		t.Fatalf("切回 strict 后应 paused/strict，得到 state=%q mode=%q", st, mode)
 	}
 }
+
+// ---------- Issue #16：房内换片（switchVideo / videoEpoch / refSwitcher） ----------
+
+const (
+	testHashC = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	// ep02 换片后的 Quick Hash（与 A/B 最初的 movie.mkv 哈希不同）。
+	testHashEp02 = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+)
+
+// recordRestStates 在房间锁内记录每个成员的状态与最近心跳位置，用于断言 switchVideo 的成员级重置。
+func recordRestStates(t *testing.T, code string) map[string]struct {
+	state string
+	pos   float64
+} {
+	t.Helper()
+	r := roomByCode(t, code)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := map[string]struct {
+		state string
+		pos   float64
+	}{}
+	for mem := range r.members {
+		out[mem.name] = struct {
+			state string
+			pos   float64
+		}{mem.state, mem.lastPos}
+	}
+	return out
+}
+
+// 完整 Issue #16 端到端流程：
+// 播放中（120s）房主 switchVideo → 房间重置 paused@0、videoEpoch 1→2，
+// 其他成员收到 sync{reason:switchVideo}+members(pending)；play 被拦截；
+// 其他成员先报错误哈希（mismatch，play 仍拦截），再报匹配哈希（ok），play 成功。
+func TestSwitchVideoHostResetsRoomAndOthersVerifyNewVideo(t *testing.T) {
+	resetRooms()
+	srv := wsTestServer(t)
+	a, ma := dialAndJoin(t, srv, Msg{Type: "join", Action: "create", Room: "SWTCH1", Name: "A"})
+	if ma.Type != "hello" || ma.Host != "A" {
+		t.Fatalf("建房失败: %+v", ma)
+	}
+	if ma.VideoEpoch != 1 {
+		t.Fatalf("新房间 videoEpoch 应为 1，得到 %d", ma.VideoEpoch)
+	}
+	b, mb := dialAndJoin(t, srv, Msg{Type: "join", Action: "join", Room: "SWTCH1", Name: "B"})
+	if mb.Type != "hello" || mb.VideoEpoch != 1 {
+		t.Fatalf("B 加入失败: %+v", mb)
+	}
+	// 双方上报同一片源 movie.mkv → 参考建立、全员 ok。
+	a.WriteJSON(Msg{Type: "fileInfo", File: "movie.mkv", Size: 1000, Duration: 120, FileHash: testHashA})
+	mA, byA := readMembersWhere(t, a, "参考建立", func(m Msg, by map[string]MemberInfo) bool {
+		return m.RefHash == testHashA && by["A"].FileMatch == "ok"
+	})
+	if mA.RefSwitcher != "A" {
+		t.Fatalf("首个建立参考的成员应为 refSwitcher=A: %+v", mA)
+	}
+	if byA["A"].FileMatch != "ok" || byA["A"].VideoEpoch != 1 {
+		t.Fatalf("A 建立参考后应 ok 且 videoEpoch=1: %+v", byA["A"])
+	}
+	readMembersWhere(t, b, "B 看到参考", func(m Msg, by map[string]MemberInfo) bool {
+		return m.RefHash == testHashA
+	})
+	b.WriteJSON(Msg{Type: "fileInfo", File: "movie.mkv", Size: 1000, Duration: 120, FileHash: testHashA})
+	_, byB := readMembersWhere(t, b, "B ok", func(m Msg, by map[string]MemberInfo) bool {
+		return by["B"].FileMatch == "ok"
+	})
+	if byB["B"].VideoEpoch != 1 {
+		t.Fatalf("B 上报 fileInfo 后 videoEpoch 应=1，得到 %+v", byB["B"])
+	}
+	readMembersWhere(t, a, "A 看到 B ok", func(m Msg, by map[string]MemberInfo) bool {
+		return len(by) == 2 && by["B"].FileMatch == "ok"
+	})
+
+	// 播放到 120s 附近。
+	a.WriteJSON(Msg{Type: "play", Position: 120, Rate: 1})
+	if s := readSync(t, b, ""); s.State != "playing" || s.Position != 120 {
+		t.Fatalf("全员 ok 应可播放: %+v", s)
+	}
+	// B 上报一次心跳位置 120，供后面断言 switchVideo 会重置 lastPos。
+	b.WriteJSON(Msg{Type: "heartbeat", Position: 120, Rate: 1})
+
+	// A（房主）在播放中发起 switchVideo 切到 ep02.mkv。
+	a.WriteJSON(Msg{Type: "switchVideo", File: "ep02.mkv", Size: 2000, Duration: 240, FileHash: testHashEp02})
+
+	// B 收到 sync{state:paused, position:0, reason:switchVideo, file:ep02.mkv, videoEpoch:2, operator:A}。
+	sB := readSync(t, b, "switchVideo")
+	if sB.State != "paused" || sB.Position != 0 || sB.Reason != "switchVideo" ||
+		sB.File != "ep02.mkv" || sB.VideoEpoch != 2 || sB.Operator != "A" {
+		t.Fatalf("B 应收到 switchVideo 的 paused@0 sync: %+v", sB)
+	}
+	// B 收到 members：videoEpoch=2、refSwitcher=A、B 为 pending、A 为 ok。
+	mBcast, byBcast := readMembersWhere(t, b, "switchVideo 后 B pending", func(m Msg, by map[string]MemberInfo) bool {
+		return m.VideoEpoch == 2 && by["B"].FileMatch == "pending"
+	})
+	if mBcast.RefSwitcher != "A" || mBcast.RefFile != "ep02.mkv" ||
+		mBcast.RefDuration != 240 || mBcast.RefHash != testHashEp02 || mBcast.RefSize != 2000 {
+		t.Fatalf("房间参考应更新为 ep02.mkv/refSwitcher=A: %+v", mBcast)
+	}
+	if byBcast["A"].FileMatch != "ok" || byBcast["A"].VideoEpoch != 2 {
+		t.Fatalf("发起者 A 应立即对齐新世代: %+v", byBcast["A"])
+	}
+	if byBcast["B"].FileMatch != "pending" || byBcast["B"].VideoEpoch != 1 {
+		t.Fatalf("B 应保持 pending、videoEpoch=1: %+v", byBcast["B"])
+	}
+	// A（发起者）也应收到 members 广播、但不收到自己的 switchVideo sync 回显。
+	mAcast, byAcast := readMembersWhere(t, a, "A 看到 members(epoch=2)", func(m Msg, by map[string]MemberInfo) bool {
+		return m.VideoEpoch == 2 && by["B"].FileMatch == "pending"
+	})
+	if mAcast.RefFile != "ep02.mkv" || byAcast["A"].FileMatch != "ok" || byAcast["B"].FileMatch != "pending" {
+		t.Fatalf("A 的 members 不正确: %+v", byAcast)
+	}
+
+	// 房间播放状态已重置为 paused@0。等一小会儿让心跳抵达后再断言成员状态/lastPos 已归零。
+	time.Sleep(50 * time.Millisecond)
+	rs := recordRestStates(t, "SWTCH1")
+	if rs["B"].state != "paused" || rs["B"].pos != 0 {
+		t.Fatalf("B 的播放状态/心跳位置应被重置为 paused/0: %+v", rs["B"])
+	}
+	r := roomByCode(t, "SWTCH1")
+	r.mu.Lock()
+	st, pos, epoch := r.state, r.position, r.videoEpoch
+	r.mu.Unlock()
+	if st != "paused" || pos != 0 || epoch != 2 {
+		t.Fatalf("房间应重置为 paused@0, epoch=2，得到 state=%q pos=%v epoch=%d", st, pos, epoch)
+	}
+
+	// B 仍为 pending：A 与 B 的 play 都被拦截（FILE_MISMATCH + paused sync）。
+	a.WriteJSON(Msg{Type: "play", Position: 5})
+	errA := readCodeError(t, a, CodeFileMismatch)
+	if !strings.Contains(errA.Error, "B") {
+		t.Fatalf("拦截文案应点名 pending 的 B: %q", errA.Error)
+	}
+	readSync(t, a, "fileMismatch")
+	b.WriteJSON(Msg{Type: "play", Position: 5})
+	readCodeError(t, b, CodeFileMismatch)
+	readSync(t, b, "fileMismatch")
+
+	// B 上报错误哈希 → mismatch，play 仍被拦截。
+	b.WriteJSON(Msg{Type: "fileInfo", File: "ep02.mkv", Size: 2000, Duration: 240, FileHash: testHashB})
+	_, byBad := readMembersWhere(t, b, "B mismatch", func(m Msg, by map[string]MemberInfo) bool {
+		return by["B"].FileMatch == "mismatch" && by["B"].FileHash == testHashB
+	})
+	if byBad["B"].VideoEpoch != 2 {
+		t.Fatalf("B 报错哈希也应已对齐新世代 2: %+v", byBad["B"])
+	}
+	readMembersWhere(t, a, "A 看到 B mismatch", func(m Msg, by map[string]MemberInfo) bool {
+		return len(by) == 2 && by["B"].FileMatch == "mismatch"
+	})
+	a.WriteJSON(Msg{Type: "play", Position: 5})
+	readCodeError(t, a, CodeFileMismatch)
+	readSync(t, a, "fileMismatch")
+
+	// B 上报匹配哈希（ep02）→ ok，play 成功。
+	b.WriteJSON(Msg{Type: "fileInfo", File: "ep02.mkv", Size: 2000, Duration: 240, FileHash: testHashEp02})
+	_, byGood := readMembersWhere(t, b, "B ok", func(m Msg, by map[string]MemberInfo) bool {
+		return by["B"].FileMatch == "ok" && by["B"].FileHash == testHashEp02
+	})
+	if byGood["B"].VideoEpoch != 2 || byGood["A"].FileMatch != "ok" {
+		t.Fatalf("B 上报匹配哈希后应 ok: %+v", byGood)
+	}
+	readMembersWhere(t, a, "A 看到 B ok", func(m Msg, by map[string]MemberInfo) bool {
+		return len(by) == 2 && by["B"].FileMatch == "ok"
+	})
+	a.WriteJSON(Msg{Type: "play", Position: 0, Rate: 1})
+	if s := readSync(t, b, ""); s.State != "playing" || s.Position != 0 {
+		t.Fatalf("全员 ok 后应从 0 开始播放: %+v", s)
+	}
+	r.mu.Lock()
+	st = r.state
+	r.mu.Unlock()
+	if st != "playing" {
+		t.Fatalf("房间应为 playing，得到 %q", st)
+	}
+	// 发起者 A 不应收到自己的 switchVideo sync 回显（超时读取放在测试末尾，避免连接失效）。
+	expectNoMsg(t, a, "sync", 150*time.Millisecond)
+}
+
+// 非房主在全员匹配时发起 switchVideo：同样有效，更新 refSwitcher/refFile，并通知房主重新选片。
+func TestSwitchVideoNonHostInitiatesAndNotifiesHost(t *testing.T) {
+	resetRooms()
+	srv := wsTestServer(t)
+	a, ma := dialAndJoin(t, srv, Msg{Type: "join", Action: "create", Room: "SWTCH2", Name: "A"})
+	if ma.Type != "hello" {
+		t.Fatalf("建房失败: %+v", ma)
+	}
+	b, mb := dialAndJoin(t, srv, Msg{Type: "join", Action: "join", Room: "SWTCH2", Name: "B"})
+	if mb.Type != "hello" {
+		t.Fatalf("加入失败: %+v", mb)
+	}
+	a.WriteJSON(Msg{Type: "fileInfo", File: "movie.mkv", Size: 1000, Duration: 120, FileHash: testHashA})
+	readMembersWhere(t, a, "参考建立", func(m Msg, by map[string]MemberInfo) bool { return m.RefHash == testHashA })
+	readMembersWhere(t, b, "看到参考", func(m Msg, by map[string]MemberInfo) bool { return m.RefHash == testHashA })
+	b.WriteJSON(Msg{Type: "fileInfo", File: "movie.mkv", Size: 1000, Duration: 120, FileHash: testHashA})
+	readMembersWhere(t, b, "B ok", func(m Msg, by map[string]MemberInfo) bool { return by["B"].FileMatch == "ok" })
+	readMembersWhere(t, a, "A 看到 B ok", func(m Msg, by map[string]MemberInfo) bool {
+		return len(by) == 2 && by["B"].FileMatch == "ok"
+	})
+	a.WriteJSON(Msg{Type: "play", Position: 60, Rate: 1})
+	readSync(t, b, "")
+
+	// 非房主 B 发起 switchVideo 切到 ep02.mkv。
+	b.WriteJSON(Msg{Type: "switchVideo", File: "ep02.mkv", Size: 2000, Duration: 240, FileHash: testHashEp02})
+
+	// 房主 A 应收到 sync(reason=switchVideo) 与 members：A 为 pending，B 为 ok，refSwitcher=B。
+	sA := readSync(t, a, "switchVideo")
+	if sA.State != "paused" || sA.Position != 0 || sA.File != "ep02.mkv" || sA.VideoEpoch != 2 || sA.Operator != "B" {
+		t.Fatalf("A 应收到 B 的 switchVideo sync: %+v", sA)
+	}
+	mA, byA := readMembersWhere(t, a, "A pending", func(m Msg, by map[string]MemberInfo) bool {
+		return m.VideoEpoch == 2 && by["A"].FileMatch == "pending"
+	})
+	if mA.RefSwitcher != "B" || mA.RefFile != "ep02.mkv" || byA["B"].FileMatch != "ok" || byA["B"].VideoEpoch != 2 {
+		t.Fatalf("非房主 switchVideo 应更新 refSwitcher=B 且 B 对齐: %+v", byA)
+	}
+	// B（发起者）也收到 members，但没有自己的 sync 回显。
+	_, byBm := readMembersWhere(t, b, "B 看到 members", func(m Msg, by map[string]MemberInfo) bool {
+		return m.VideoEpoch == 2 && by["A"].FileMatch == "pending"
+	})
+	if byBm["B"].FileMatch != "ok" || byBm["A"].FileMatch != "pending" {
+		t.Fatalf("B 的 members 应 B=ok/A=pending: %+v", byBm)
+	}
+
+	// 房主 A 需重新选片上报匹配哈希后才可 play。
+	b.WriteJSON(Msg{Type: "play", Position: 0})
+	readCodeError(t, b, CodeFileMismatch)
+	readSync(t, b, "fileMismatch")
+	a.WriteJSON(Msg{Type: "fileInfo", File: "ep02.mkv", Size: 2000, Duration: 240, FileHash: testHashEp02})
+	readMembersWhere(t, a, "A ok", func(m Msg, by map[string]MemberInfo) bool { return by["A"].FileMatch == "ok" })
+	readMembersWhere(t, b, "B 看到 A ok", func(m Msg, by map[string]MemberInfo) bool {
+		return len(by) == 2 && by["A"].FileMatch == "ok"
+	})
+	b.WriteJSON(Msg{Type: "play", Position: 0})
+	if s := readSync(t, a, ""); s.State != "playing" {
+		t.Fatalf("A 重新选片校验后 play 应成功: %+v", s)
+	}
+	// 发起者 B 不应收到自己的 sync 回显（放在测试末尾）。
+	expectNoMsg(t, b, "sync", 150*time.Millisecond)
+}
+
+// 发起者 switchVideo 时 duration=0，随后补报 fileInfo 带 duration>0 → refDuration 干净更新。
+func TestSwitchVideoLateDurationUpdatesRef(t *testing.T) {
+	resetRooms()
+	srv := wsTestServer(t)
+	a, ma := dialAndJoin(t, srv, Msg{Type: "join", Action: "create", Room: "SWTCH3", Name: "A"})
+	if ma.Type != "hello" {
+		t.Fatalf("建房失败: %+v", ma)
+	}
+	b, mb := dialAndJoin(t, srv, Msg{Type: "join", Action: "join", Room: "SWTCH3", Name: "B"})
+	if mb.Type != "hello" {
+		t.Fatalf("加入失败: %+v", mb)
+	}
+	// 旧片源 movie.mkv 时长 120。
+	a.WriteJSON(Msg{Type: "fileInfo", File: "movie.mkv", Size: 1000, Duration: 120, FileHash: testHashA})
+	readMembersWhere(t, a, "参考建立", func(m Msg, by map[string]MemberInfo) bool { return m.RefHash == testHashA })
+	readMembersWhere(t, b, "看到参考", func(m Msg, by map[string]MemberInfo) bool { return m.RefHash == testHashA })
+	b.WriteJSON(Msg{Type: "fileInfo", File: "movie.mkv", Size: 1000, Duration: 120, FileHash: testHashA})
+	readMembersWhere(t, b, "B ok", func(m Msg, by map[string]MemberInfo) bool { return by["B"].FileMatch == "ok" })
+	readMembersWhere(t, a, "A 看到 B ok", func(m Msg, by map[string]MemberInfo) bool {
+		return len(by) == 2 && by["B"].FileMatch == "ok"
+	})
+
+	// A 发起 switchVideo：duration=0（"时长尚未读出"），文件变化应清掉旧时长，refDuration 不应仍是 120。
+	a.WriteJSON(Msg{Type: "switchVideo", File: "ep02.mkv", Size: 2000, Duration: 0, FileHash: ""})
+	mA, _ := readMembersWhere(t, a, "switchVideo 无时长", func(m Msg, by map[string]MemberInfo) bool {
+		return m.VideoEpoch == 2
+	})
+	if mA.RefFile != "ep02.mkv" || mA.RefHash != "" {
+		t.Fatalf("switchVideo 应更新 refFile 并清空旧哈希: %+v", mA)
+	}
+	if mA.RefDuration != 0 {
+		t.Fatalf("换片后旧时长 120 不应残留，refDuration 应=0，得到 %v", mA.RefDuration)
+	}
+	readSync(t, b, "switchVideo")
+	readMembersWhere(t, b, "B pending", func(m Msg, by map[string]MemberInfo) bool {
+		return m.VideoEpoch == 2 && by["B"].FileMatch == "pending"
+	})
+
+	// A 补报 fileInfo：同一文件补上 duration/hash → 应更新到房间参考（refSwitcher=A）。
+	a.WriteJSON(Msg{Type: "fileInfo", File: "ep02.mkv", Size: 2000, Duration: 240, FileHash: testHashEp02})
+	mA2, byA2 := readMembersWhere(t, a, "refDuration 更新", func(m Msg, by map[string]MemberInfo) bool {
+		return m.RefDuration == 240 && m.RefHash == testHashEp02
+	})
+	if mA2.RefSize != 2000 || mA2.RefSwitcher != "A" || byA2["A"].FileMatch != "ok" {
+		t.Fatalf("补报 duration/hash 应更新参考: %+v", mA2)
+	}
+	// B 仍为 pending（未对齐新世代）。
+	_, byB2 := readMembersWhere(t, b, "B 仍 pending", func(m Msg, by map[string]MemberInfo) bool {
+		return len(by) == 2 && by["B"].FileMatch == "pending" && m.RefDuration == 240
+	})
+	if byB2["B"].FileMatch != "pending" {
+		t.Fatalf("B 未上报新片应仍 pending: %+v", byB2["B"])
+	}
+}
+
+// 单人房内 switchVideo：发起者始终 ok，可立即在新世代从 0 播放。
+func TestSwitchVideoSoloMemberStaysOkAndCanPlay(t *testing.T) {
+	resetRooms()
+	srv := wsTestServer(t)
+	a, ma := dialAndJoin(t, srv, Msg{Type: "join", Action: "create", Room: "SWTCH4", Name: "A"})
+	if ma.Type != "hello" {
+		t.Fatalf("建房失败: %+v", ma)
+	}
+	a.WriteJSON(Msg{Type: "switchVideo", File: "ep02.mkv", Size: 2000, Duration: 240, FileHash: testHashEp02})
+	m, by := readMembersWhere(t, a, "单人 switchVideo ok", func(m Msg, by map[string]MemberInfo) bool {
+		return m.VideoEpoch == 2 && by["A"].FileMatch == "ok"
+	})
+	if m.RefFile != "ep02.mkv" || m.RefHash != testHashEp02 || m.RefSwitcher != "A" {
+		t.Fatalf("单人 switchVideo 参考不正确: %+v", m)
+	}
+	if by["A"].VideoEpoch != 2 {
+		t.Fatalf("发起者 videoEpoch 应=2: %+v", by["A"])
+	}
+	// 立即从 0 播放：单人房无线程同步回显，直接断言房间状态。
+	a.WriteJSON(Msg{Type: "play", Position: 0, Rate: 1})
+	r := roomByCode(t, "SWTCH4")
+	deadline := time.Now().Add(2 * time.Second)
+	var st string
+	var pos float64
+	for {
+		r.mu.Lock()
+		st, pos = r.state, r.position
+		r.mu.Unlock()
+		if st == "playing" || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if st != "playing" || pos != 0 {
+		t.Fatalf("单人换片后应可立即从 0 播放，得到 state=%q pos=%v", st, pos)
+	}
+	// 无其他成员：发起者不应收到任何 sync 回显（放在测试末尾）。
+	expectNoMsg(t, a, "sync", 150*time.Millisecond)
+}
+
+// switchVideo 缺有效片源信息 → 收到 error 且不改变 videoEpoch/房间状态。
+func TestSwitchVideoInvalidIgnored(t *testing.T) {
+	resetRooms()
+	srv := wsTestServer(t)
+	a, ma := dialAndJoin(t, srv, Msg{Type: "join", Action: "create", Room: "SWTCH5", Name: "A"})
+	if ma.Type != "hello" {
+		t.Fatalf("建房失败: %+v", ma)
+	}
+	a.WriteJSON(Msg{Type: "switchVideo", File: "  ", Duration: 0, FileHash: "not-a-hash"})
+	e := readUntil(t, a, "error", 2*time.Second)
+	if e.Type != "error" || e.Error == "" {
+		t.Fatalf("无效 switchVideo 应返回 error: %+v", e)
+	}
+	r := roomByCode(t, "SWTCH5")
+	r.mu.Lock()
+	epoch, refFile, refHash := r.videoEpoch, r.refFile, r.refHash
+	r.mu.Unlock()
+	if epoch != 1 || refFile != "" || refHash != "" {
+		t.Fatalf("无效 switchVideo 不应改变房间，得到 epoch=%d refFile=%q refHash=%q", epoch, refFile, refHash)
+	}
+}

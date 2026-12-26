@@ -1099,3 +1099,17 @@ input, button, textarea { font-family: inherit; }
 .verify-opt.on { color: #0d1020; background: var(--accent); font-weight: 600; }
 .verify-mode-hint { font-size: 11px; line-height: 16px; color: var(--text-dim); }
 .members-tip.danger { color: var(--state-error); }
+
+/* ---------- Issue #16：房内换片（switchVideo） ---------- */
+
+/* 顶栏「切换视频 / 选择匹配视频」按钮：和 icon-btn 同一排，文字更明确 */
+.top-actions .switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.switch-banner { border-left-color: var(--accent); }
+.switch-banner .mismatch-icon { color: var(--accent); }
+.switch-banner .mismatch-line b { color: #fff; }
+.switch-banner .mismatch-actions { margin-top: 4px; }

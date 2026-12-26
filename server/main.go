@@ -96,6 +96,12 @@ type Msg struct {
 	RefSize     int64   `json:"refSize,omitempty"`
 	RefDuration float64 `json:"refDuration,omitempty"`
 	RefHash     string  `json:"refHash,omitempty"`
+	// VideoEpoch 房间片源世代（Issue #16）：每次 switchVideo 递增，随 hello / members 下发；
+	// 也用于 switchVideo 触发的 sync 广播，客户端据此知道"换片后要重新选片"。
+	// 成员的 videoEpoch 落后于房间 → fileMatch="pending"（未为新片源选片/校验）。
+	VideoEpoch int `json:"videoEpoch,omitempty"`
+	// RefSwitcher 最近一次设置/切换房间参考片源的成员昵称（Issue #16），随 hello / members 下发。
+	RefSwitcher string `json:"refSwitcher,omitempty"`
 	// Code 机器可读的错误码（如 "FILE_MISMATCH"、"HOST_ONLY"）。
 	Code    string       `json:"code,omitempty"`
 	Members []MemberInfo `json:"members,omitempty"`
@@ -119,8 +125,11 @@ type MemberInfo struct {
 	FileHash string  `json:"fileHash,omitempty"`
 	// FileMatch 片源一致性："ok" / "mismatch" / "pending"（见 computeFileMatchLocked）。
 	FileMatch string `json:"fileMatch,omitempty"`
-	IsHost    bool   `json:"isHost,omitempty"`
-	Online    bool   `json:"online"`
+	// VideoEpoch 该成员最近一次对齐（fileInfo / switchVideo）的房间片源世代。
+	// 0 表示尚未上报；落后于房间 videoEpoch 时为"待选新片"。
+	VideoEpoch int  `json:"videoEpoch,omitempty"`
+	IsHost     bool `json:"isHost,omitempty"`
+	Online     bool `json:"online"`
 }
 
 // ---------- 语音 token ----------
@@ -221,6 +230,9 @@ type Member struct {
 	size     int64
 	duration float64
 	fileHash string
+	// videoEpoch 成员已对齐的房间片源世代（Issue #16）：0 直到上报 fileInfo 或发起 switchVideo；
+	// 房间换片后其他成员的 videoEpoch 落后于房间，computeFileMatchLocked 返回 "pending"。
+	videoEpoch int
 	// joinedSeq 单调递增的入房序号：房主离开时据此把房主转给最早入房的在线成员。
 	joinedSeq int64
 	state     string // playing/paused/buffering
@@ -257,6 +269,11 @@ type Room struct {
 	refSize     int64
 	refDuration float64
 	refHash     string
+	// refSwitcher 最近一次设置/切换参考片源的成员昵称（Issue #16）。
+	refSwitcher string
+	// videoEpoch 片源世代（Issue #16）：newRoom 初始化为 1，每次 switchVideo 递增。
+	// 成员 videoEpoch < r.videoEpoch → "pending"，需要重新选片并上报 fileInfo。
+	videoEpoch int
 
 	// seek 使用真正的尾沿防抖：每次 seek 都替换定时任务，并记录最后操作者。
 	// seekSeq 让已经来不及 Stop 的旧回调失效，避免旧定时器广播新状态。
@@ -305,15 +322,16 @@ func (r *Room) memberInfos() []MemberInfo {
 	infos := make([]MemberInfo, 0, len(r.members))
 	for m := range r.members {
 		infos = append(infos, MemberInfo{
-			Name:      m.name,
-			State:     m.state,
-			File:      m.file,
-			Duration:  m.duration,
-			Size:      m.size,
-			FileHash:  m.fileHash,
-			FileMatch: computeFileMatchLocked(r, m),
-			IsHost:    m.name == r.host && r.host != "",
-			Online:    true,
+			Name:       m.name,
+			State:      m.state,
+			File:       m.file,
+			Duration:   m.duration,
+			Size:       m.size,
+			FileHash:   m.fileHash,
+			FileMatch:  computeFileMatchLocked(r, m),
+			VideoEpoch: m.videoEpoch,
+			IsHost:     m.name == r.host && r.host != "",
+			Online:     true,
 		})
 	}
 	return infos
@@ -369,9 +387,14 @@ func normalizeFileHash(raw string) string {
 //   - lenient：仅比对时长，|m.duration - refDuration| <= 2.0s → "ok"，否则 "mismatch"；
 //     任一侧时长未知 → "pending"
 //   - strict（默认）：参考有 fileHash 时必须比对哈希（成员缺少哈希 → "mismatch"）；
-//     旧房间无 refHash 时退回时长比对（±2s）。
+//     旧房间无 refHash 时退回时长比对（±2s）；
+//   - Issue #16：房间换片（videoEpoch > 1）后，尚未为新片源选片/上报的成员
+//     （m.videoEpoch < r.videoEpoch）一律 "pending"，直到其发送 fileInfo 对齐新世代。
 func computeFileMatchLocked(r *Room, m *Member) string {
 	if !roomHasRef(r) {
+		return "pending"
+	}
+	if r.videoEpoch > 1 && m.videoEpoch < r.videoEpoch {
 		return "pending"
 	}
 	if m.fileHash == "" && m.duration <= 0 && m.file == "" {
@@ -487,13 +510,7 @@ func (r *Room) autoPauseLocked(operator string) bool {
 	if len(bad) == 0 {
 		return false
 	}
-	r.cancelSeekSyncLocked()
-	r.position = r.currentPos()
-	r.anchor = time.Now()
-	r.state = "paused"
-	for mem := range r.members {
-		mem.state = "paused"
-	}
+	r.resetPositionLocked()
 	r.broadcast(nil, Msg{
 		Type: "sync", State: "paused", Position: r.position, AnchorMs: r.anchor.UnixMilli(),
 		Rate: r.rate, Reason: "fileMismatch", Operator: operator,
@@ -525,10 +542,90 @@ func mismatchMessage(r *Room, bad []*Member) string {
 		"以下成员片源不一致或尚未上报：" + mismatchSummary(r, bad)
 }
 
+// resetPositionLocked 定格房间播放进度并暂停，取消尚未发出的 seek 广播
+// （需持有 room.mu）。fileMismatch 自动暂停与 switchVideo 共用。
+func (r *Room) resetPositionLocked() {
+	r.cancelSeekSyncLocked()
+	r.position = r.currentPos()
+	r.anchor = time.Now()
+	r.state = "paused"
+	for mem := range r.members {
+		mem.state = "paused"
+	}
+}
+
+// applySwitchVideoLocked 处理成员的 switchVideo（Issue #16，需持有 room.mu）：
+//   - videoEpoch 递增；发起者成为新的参考片源切换者（refFile/refSize/refDuration/refHash）；
+//   - 发起者立即对齐新世代；其他成员只重置播放状态，不提升 videoEpoch
+//     （→ computeFileMatchLocked 返回 "pending"，需重新选片并上报 fileInfo 校验）；
+//   - 房间播放状态重置为 paused @ 0（取消 pending seek）；
+//
+// 返回 members 广播消息。调用方负责广播 switchVideo 的 sync 与 members。
+func (r *Room) applySwitchVideoLocked(initiator *Member, msg Msg) Msg {
+	r.videoEpoch++
+	// 发起者的新片源成为房间参考；用临时成员套用"文件变化清旧明细"的规则，
+	// 再一并写回发起者与参考，避免 duration=0 时把旧时长带到新片上。
+	cand := &Member{name: initiator.name, file: initiator.file, size: initiator.size, duration: initiator.duration, fileHash: initiator.fileHash}
+	if msg.File != "" && msg.File != cand.file {
+		cand.file = msg.File
+		cand.duration = 0
+		cand.size = 0
+		cand.fileHash = ""
+	} else if msg.File != "" {
+		cand.file = msg.File
+	}
+	if msg.Size > 0 {
+		cand.size = msg.Size
+	}
+	if msg.Duration > 0 && !math.IsNaN(msg.Duration) && !math.IsInf(msg.Duration, 0) {
+		cand.duration = msg.Duration
+	}
+	if hash := normalizeFileHash(msg.FileHash); hash != "" {
+		cand.fileHash = hash
+	}
+	initiator.file, initiator.size, initiator.duration, initiator.fileHash = cand.file, cand.size, cand.duration, cand.fileHash
+	initiator.videoEpoch = r.videoEpoch
+	initiator.state = "paused"
+	initiator.lastPos = 0
+	initiator.driftWarned = false
+	setRoomRef(r, initiator)
+	r.refSwitcher = initiator.name
+	// 其他成员：只重置播放状态，不提升 videoEpoch（保持 pending 直到上报 fileInfo）。
+	for mem := range r.members {
+		if mem == initiator {
+			continue
+		}
+		mem.state = "paused"
+		mem.lastPos = 0
+		mem.driftWarned = false
+	}
+	// 房间播放状态重置为 paused @ 0，取消 pending seek。
+	r.cancelSeekSyncLocked()
+	r.state = "paused"
+	r.position = 0
+	r.anchor = time.Now()
+	return r.membersMsg(r.memberInfos())
+}
+
+// hasValidSwitchFile 判断 switchVideo / fileInfo 是否携带了有效的片源信息：
+// 文件名非空、或 Quick Hash 合法、或时长 > 0 且为有限数。
+func hasValidSwitchFile(msg Msg) bool {
+	if strings.TrimSpace(msg.File) != "" {
+		return true
+	}
+	if normalizeFileHash(msg.FileHash) != "" {
+		return true
+	}
+	return msg.Duration > 0 && !math.IsNaN(msg.Duration) && !math.IsInf(msg.Duration, 0)
+}
+
 // applyFileInfoLocked 处理成员上报的 fileInfo（需持有 room.mu）：
 //   - 文件变化时清空旧的时长/大小/哈希；同一文件的 0/非法时长只是"尚未读出"，
 //     不覆盖已展示的有效值；
-//   - 房间还没有参考片源时，用第一个上报的成员建立参考；
+//   - 接受有效 fileInfo 时成员对齐到当前房间世代（m.videoEpoch = r.videoEpoch）；
+//   - 房间还没有参考片源时，用第一个上报的成员建立参考，并记录 refSwitcher；
+//   - 发起 switchVideo 的成员（m.name == r.refSwitcher 且世代已对齐）后续补报的
+//     时长/哈希/大小会更新到参考（覆盖"先 switchVideo 后 duration/hash 晚到"的场景）；
 //   - 房主更新自己的片源且没有其他在线成员匹配到不同参考时，参考同步为房主最新值；
 //   - 房间正在播放且有成员变为不一致时自动暂停。
 //
@@ -551,9 +648,17 @@ func (m *Member) applyFileInfoLocked(msg Msg) (Msg, bool) {
 	if hash := normalizeFileHash(msg.FileHash); hash != "" {
 		m.fileHash = hash
 	}
+	// Issue #16：接受有效 fileInfo 即对齐到当前房间片源世代。
+	if m.hasFileInfo() {
+		m.videoEpoch = r.videoEpoch
+	}
 
 	if !roomHasRef(r) && m.hasFileInfo() {
 		setRoomRef(r, m)
+	} else if m.name != "" && m.name == r.refSwitcher && m.videoEpoch == r.videoEpoch && m.file == r.refFile {
+		// 参考由该成员建立/切换（switchVideo 或首个 fileInfo），后续补报的
+		// duration / hash / size 更新到参考（例如 switchVideo 时 duration=0，随后 fileInfo 补上时长）。
+		setRoomRefDetails(r, m)
 	} else if m.name == r.host && m.name != "" && m.hasFileInfo() {
 		// 房主更新自己的片源：只要没有其他在线成员正按旧参考判定为 ok，
 		// 就把参考同步为房主最新值（覆盖"先报时长后报哈希""单人房主换片"等场景）。
@@ -577,8 +682,14 @@ func (m *Member) applyFileInfoLocked(msg Msg) (Msg, bool) {
 	return msgOut, paused
 }
 
-// setRoomRef 把成员当前片源写入房间参考。
+// setRoomRef 把成员当前片源写入房间参考，并记录为参考切换者。
 func setRoomRef(r *Room, m *Member) {
+	setRoomRefDetails(r, m)
+	r.refSwitcher = m.name
+}
+
+// setRoomRefDetails 只更新参考片源的明细字段（不改变 refSwitcher）。
+func setRoomRefDetails(r *Room, m *Member) {
 	r.refFile = m.file
 	r.refSize = m.size
 	r.refDuration = m.duration
@@ -593,6 +704,8 @@ func (r *Room) applyRoomConfig(msg *Msg) {
 	msg.RefSize = r.refSize
 	msg.RefDuration = r.refDuration
 	msg.RefHash = r.refHash
+	msg.VideoEpoch = r.videoEpoch
+	msg.RefSwitcher = r.refSwitcher
 }
 
 // membersMsg 构造 members 广播：成员列表 + 房主 + 校验模式 + 参考片源。
@@ -769,6 +882,7 @@ func newRoom(code, password, verifyMode string) *Room {
 		members:    map[*Member]bool{},
 		created:    time.Now(),
 		verifyMode: mode,
+		videoEpoch: 1, // Issue #16：片源世代从 1 开始，switchVideo 时递增
 	}
 }
 
@@ -1005,6 +1119,23 @@ func (m *Member) readLoop() {
 			msgOut, _ := m.applyFileInfoLocked(msg)
 			m.room.mu.Unlock()
 			m.room.broadcast(nil, msgOut)
+			continue
+		case "switchVideo":
+			// Issue #16：房内换片——不离开房间、不断语音，房间回到 paused@0，
+			// 其他成员收到 sync(reason=switchVideo) 并被要求重新选片（videoEpoch 落后 → pending）。
+			if !hasValidSwitchFile(msg) {
+				log.Printf("[room %s] 忽略无效 switchVideo（无有效片源信息）by %s", m.room.code, m.name)
+				m.room.mu.Unlock()
+				m.sendErr("error", "switchVideo 需要有效的片源信息（file/fileHash/duration）")
+				continue
+			}
+			membersOut := m.room.applySwitchVideoLocked(m, msg)
+			// 通知其他在线成员：房间已重置为 paused @ 0，需重新选片并校验（不回显给发起者）。
+			m.room.broadcast(m, Msg{Type: "sync", State: "paused", Position: 0, Rate: m.room.rate,
+				AnchorMs: m.room.anchor.UnixMilli(), Operator: m.name, Reason: "switchVideo",
+				File: m.room.refFile, VideoEpoch: m.room.videoEpoch})
+			m.room.mu.Unlock()
+			m.room.broadcast(nil, membersOut)
 			continue
 		case "roomConfig":
 			// 仅房主可修改校验模式。

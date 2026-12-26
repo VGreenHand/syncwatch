@@ -52,6 +52,8 @@ export function ShowVideoHost(arg1:boolean):Promise<void>;
 
 export function StopVideo():Promise<void>;
 
+export function SwitchVideo():Promise<void>;
+
 export function ToggleFullscreen():Promise<boolean>;
 
 export function TogglePlay():Promise<boolean>;

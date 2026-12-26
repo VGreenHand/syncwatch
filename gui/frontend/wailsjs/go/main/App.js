@@ -102,6 +102,10 @@ export function StopVideo() {
   return window['go']['main']['App']['StopVideo']();
 }
 
+export function SwitchVideo() {
+  return window['go']['main']['App']['SwitchVideo']();
+}
+
 export function ToggleFullscreen() {
   return window['go']['main']['App']['ToggleFullscreen']();
 }

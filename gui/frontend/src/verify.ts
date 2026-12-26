@@ -19,6 +19,8 @@ export interface MemberInfo {
   fileHash?: string
   fileMatch?: string
   isHost?: boolean
+  /** Issue #16：该成员最近一次对齐的房间片源世代（落后于房间 videoEpoch → pending）。 */
+  videoEpoch?: number
 }
 
 export interface VerifyState {
@@ -29,6 +31,10 @@ export interface VerifyState {
   refHash: string
   members: MemberInfo[]
   myName: string
+  /** Issue #16：房间片源世代（switchVideo 递增；0/缺省 = 旧服务器，不参与判定）。 */
+  videoEpoch?: number
+  /** Issue #16：最近一次设置/切换房间参考片源的成员昵称。 */
+  refSwitcher?: string
 }
 
 /** 成员 fileMatch 归一：未知/缺失一律按 pending（与 Go 侧 memberMatch 一致）。 */
@@ -72,6 +78,25 @@ export function selfMismatched(state: VerifyState): boolean {
 
 export function verifyModeLabel(mode: VerifyMode): string {
   return mode === 'lenient' ? '仅校验时长' : '严格校验（哈希）'
+}
+
+/**
+ * Issue #16：收到别人的 switchVideo 通知后，自己是否需要「重新选片对齐」。
+ * 与 gui/app.go isSelfMismatchedLocked 同口径：
+ * 房间有参考片源、且自己那一行 fileMatch != 'ok'（pending = 换片后尚未选片 / mismatch = 选错片）。
+ * 真 => 按钮显示「选择匹配视频」（只发 fileInfo 对齐已有参考，不会再发 switchVideo）。
+ * 注意：与「自己是否真的 mismatch 拦截」不同——换片后尚未选片（pending）也在这里返回 true。
+ */
+export function isSwitchWaiting(state: VerifyState): boolean {
+  if (!roomHasRef(state.refHash, state.refDuration) || state.myName === '') return false
+  const self = state.members.find((m) => m.name === state.myName)
+  if (!self) return false
+  return memberMatch(self) !== 'ok'
+}
+
+/** Issue #16：选片按钮的文案——等待/不一致时「选择匹配视频」，否则（ok/自己就是切换者）「切换视频」。 */
+export function switchActionLabel(state: VerifyState): string {
+  return isSwitchWaiting(state) ? '选择匹配视频' : '切换视频'
 }
 
 /**

@@ -43,20 +43,25 @@ type Msg struct {
 	RefDuration float64 `json:"refDuration,omitempty"`
 	RefHash     string  `json:"refHash,omitempty"`
 	// Code 机器可读错误码（如 FILE_MISMATCH、HOST_ONLY）
-	Code       string `json:"code,omitempty"`
-	Reason     string `json:"reason,omitempty"`
-	Created    bool   `json:"created,omitempty"`
-	VoiceUrl   string `json:"voiceUrl,omitempty"`
-	VoiceToken string `json:"voiceToken,omitempty"`
-	Members    []struct {
-		Name      string  `json:"name"`
-		State     string  `json:"state"`
-		File      string  `json:"file,omitempty"`
-		Duration  float64 `json:"duration,omitempty"`
-		Size      int64   `json:"size,omitempty"`
-		FileHash  string  `json:"fileHash,omitempty"`
-		FileMatch string  `json:"fileMatch,omitempty"`
-		IsHost    bool    `json:"isHost,omitempty"`
+	Code    string `json:"code,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	Created bool   `json:"created,omitempty"`
+	// VideoEpoch 房间片源世代（Issue #16）：新房间为 1，每次 switchVideo 递增
+	VideoEpoch int `json:"videoEpoch,omitempty"`
+	// RefSwitcher 最近一次设置/切换参考片源的成员昵称
+	RefSwitcher string `json:"refSwitcher,omitempty"`
+	VoiceUrl    string `json:"voiceUrl,omitempty"`
+	VoiceToken  string `json:"voiceToken,omitempty"`
+	Members     []struct {
+		Name       string  `json:"name"`
+		State      string  `json:"state"`
+		File       string  `json:"file,omitempty"`
+		Duration   float64 `json:"duration,omitempty"`
+		Size       int64   `json:"size,omitempty"`
+		FileHash   string  `json:"fileHash,omitempty"`
+		FileMatch  string  `json:"fileMatch,omitempty"`
+		VideoEpoch int     `json:"videoEpoch,omitempty"`
+		IsHost     bool    `json:"isHost,omitempty"`
 	} `json:"members,omitempty"`
 }
 
@@ -113,8 +118,9 @@ func main() {
 		}
 		var m Msg
 		json.Unmarshal(data, &m)
-		log.Printf("A 收到: %s (room=%s state=%s pos=%.1f operator=%s host=%s verifyMode=%s members=%d created=%v code=%s err=%s) %s",
+		log.Printf("A 收到: %s (room=%s state=%s pos=%.1f operator=%s host=%s verifyMode=%s members=%d created=%v code=%s err=%s reason=%s file=%s videoEpoch=%d refSwitcher=%s) %s",
 			m.Type, m.Room, m.State, m.Position, m.Operator, m.Host, m.VerifyMode, len(m.Members), m.Created, m.Code, m.Error,
+			m.Reason, m.File, m.VideoEpoch, m.RefSwitcher,
 			voiceSummary(m.VoiceUrl, m.VoiceToken, *verifySecret))
 	}
 }

@@ -106,6 +106,22 @@
             android:textSize="13sp"
             android:visibility="gone" />
 
+        <!-- Issue #16：房内换片入口。不离开房间、不断开语音，房间重置为 paused @ 0 并通知其他成员重选。 -->
+        <TextView
+            android:id="@+id/btnControllerSwitchVideo"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_btn_secondary"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="@string/action_switch_video"
+            android:textColor="@color/brand_light"
+            android:textSize="12sp" />
+
         <TextView
             android:id="@+id/controllerRoomBadge"
             android:layout_width="wrap_content"
