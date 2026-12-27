@@ -763,12 +763,14 @@ func (m *Member) close(reason string) {
 				hostChanged = true
 			}
 			members := room.memberInfos()
+			membersOut := room.membersMsg(members)
+			newHost := room.host
 			room.mu.Unlock()
 			if !superseded {
 				room.broadcast(nil, Msg{Type: "leave", Name: m.name})
-				room.broadcast(nil, room.membersMsg(members))
+				room.broadcast(nil, membersOut)
 				if hostChanged {
-					log.Printf("[room %s] host=%q (was %q)", room.code, room.host, m.name)
+					log.Printf("[room %s] host=%q (was %q)", room.code, newHost, m.name)
 				}
 			}
 			cleanupRoom(room)
