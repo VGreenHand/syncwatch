@@ -12,9 +12,9 @@
 <img alt="stable" src="https://img.shields.io/badge/stable-v1.0.3-2ea44f">
 </p>
 
-**当前版本：[v1.0.4](https://github.com/yangnicejin/syncwatch/releases/tag/v1.0.4)** · **稳定版（Stable）：[v1.0.3](https://github.com/yangnicejin/syncwatch/releases/tag/v1.0.3)** · [下载最新版](https://github.com/yangnicejin/syncwatch/releases) · [更新日志](CHANGELOG.md) · [全部文档](docs/)
+**当前版本：[v1.0.5](https://github.com/yangnicejin/syncwatch/releases/tag/v1.0.5)** · **稳定版（Stable）：[v1.0.3](https://github.com/yangnicejin/syncwatch/releases/tag/v1.0.3)** · [下载最新版](https://github.com/yangnicejin/syncwatch/releases) · [更新日志](CHANGELOG.md) · [全部文档](docs/)
 
-> **Stable 稳定版说明**：`v1.0.3` 标记为功能冻结的稳定基线，适合只求稳定、不追新功能的用户；`v1.0.4` 为其后的 Android 体验增强版（本地诊断日志导出、音量弹层视频音量与防误触、全屏系统时间），想用这些新功能可安装 `v1.0.4`。两条版本线均已发布完整客户端包，服务端与同步协议完全没有差异。
+> **Stable 稳定版说明**：`v1.0.3` 标记为功能冻结的稳定基线，适合只求稳定、不追新功能的用户；`v1.0.5` 是当前功能版（自定义房间名、片源 Quick Hash 校验拦截、房内切换视频不断语音），包含 `v1.0.4` 的 Android 体验增强（本地诊断日志导出、音量弹层视频音量与防误触、全屏系统时间），需要同步升级服务端；旧客户端仍可接入新服务端。
 
 ## 一句话
 
@@ -66,19 +66,20 @@ curl http://127.0.0.1:8995/health   # {"status":"ok","rooms":0}
 
 | 平台 | 下载 | 说明 |
 |---|---|---|
-| Windows 推荐 | `syncwatch-windows-gui-v1.0.4.zip` | 图形版，含 mpv + WebView2 安装程序，解压双击「开始一起看.bat」 |
+| Windows 推荐 | `syncwatch-windows-gui-v1.0.5.zip` | 图形版，含 mpv + WebView2 安装程序，解压双击「开始一起看.bat」 |
 | Windows 排障 | `syncwatch-windows-portable.zip` | 控制台版，日志直白 |
-| Android | `syncwatch-android-v1.0.4-release.apk` | Android 7.0+，正式签名（v2+v3），versionCode 15 |
+| Android | `syncwatch-android-v1.0.5-release.apk` | Android 7.0+，正式签名（v2+v3），versionCode 16 |
 
 > 公开包**不含服务器地址**：首次运行自己填（exe 同目录放 `server.txt` 写 `你的IP:8995`，或 Android 表单里填）。图形版需要 WebView2 运行时（Win10/11 一般自带，包内安装器兜底）。私用包（含地址、解压即用）由维护者另外点对点分发。
 
 **3. 一起看**
 
-1. 一个人「创建房间」，把页面顶部 6 位房间码发给朋友；
-2. 朋友「加入房间」填同一个房间码，选**同一份片源**（时长必须一致）；
-3. 谁按播放 / 暂停 / 拖动，另一端立刻同步，并标出是谁操作的。
+1. 一个人「创建房间」，可留空由系统生成 6 位房间码，也可自定义 1–6 位房间名（中文/英文字母/数字）；把房间名发给朋友；
+2. 朋友「加入房间」填同一个房间名，选**同一份片源**（新版本会自动做 Quick Hash 校验，不一致会被拦截并提示；房主可切换严格哈希校验 / 仅校验时长宽松模式）；
+3. 谁按播放 / 暂停 / 拖动，另一端立刻同步，并标出是谁操作的；
+4. 连看下一部不用退出房间：点「切换视频」（全屏顶栏 / 信息栏 / 成员抽屉），房间重置到 00:00 并暂停，连接与语音都不断，其他人选好对应片源即可继续。
 
-> 两边的服务器地址必须完全一致；填了不存在的房间码时服务器会新建同码房间，界面会醒目提示。
+> 两边的服务器地址必须完全一致；创建与加入已明确区分：创建同名房间会提示换名，加入不存在的房间会提示检查房间名，不再静默新建同码空房（旧客户端仍按兼容语义处理）。v1.0.5 的新能力需要服务端同步升级。
 
 语音配置、自己从源码构建、控制台版参数、手势说明与常见问题 → [docs/13-使用与构建详解.md](docs/13-使用与构建详解.md)
 
