@@ -45,6 +45,13 @@
   - **全屏系统时间**：全屏播放顶部控制栏新增 `TextClock`（`HH:mm`，随控制栏整体显隐），非全屏不显示。
   - **版本**：Android `versionCode` 15 / `versionName` 1.0.4；Windows 图形版与控制台版同步标为 v1.0.4（无功能改动，仅版本号与重新打包）；服务端与协议未改动（`syncwatch-server v0.4`，无需重新部署）。
   - 产物：`一起看-android-v1.0.4.apk`（私用）/ `syncwatch-android-v1.0.4-release.apk`（公开）/ `一起看-windows-v1.0.4.zip`（带地址）/ `syncwatch-windows-gui-v1.0.4.zip`（公开）；旧包移入 `dist/archive/`
+- `v1.0.5` 房间名自定义、片源 Quick Hash 校验拦截与房内切换视频（Issues #16–#18，整合 PR #20）：
+  - **自定义房间名 / 明确区分创建与加入（#17）**：房间名 1–6 个 Unicode 字符，仅支持中文、英文字母、数字，英文统一转大写；创建可留空由服务器随机生成 6 位房间码。`join` 新增可选 `action`（`create` / `join` / 省略兼容旧客户端与重连）：创建时同名房间已存在报错、加入时房间不存在报错，不再静默建房。Windows GUI/控制台与 Android 均接入规则校验、文案和中文 IME 合成保护。
+  - **片源 Quick Hash 校验与播放拦截（#18）**：客户端本地采样计算 Quick Hash（≤3×64KiB 取整文件，大文件取头/中/尾各 64KiB + 文件大小，SHA-256；视频不上传）。服务端维护房主（离开后自动移交给最早入房成员）、房间参考片源与 `verifyMode`（默认严格哈希校验；房主可发 `roomConfig` 切到仅校验时长 ±2s 的宽松模式）。存在参考片源且任一在线成员不一致或未上报时，服务端拒绝 `play` 并自动暂停房间；三端同步禁播、显示成员房主徽标/片源一致性状态/拦截横幅并提示原因。
+  - **房内切换视频不断连接不断语音（#16）**：新增 `switchVideo` 与 `videoEpoch` / `refSwitcher`。任一在线成员可换片，房间重置为 `paused @ 00:00` 并广播新片源，其余成员进入 `pending` 后重新选对应视频发 `fileInfo` 对齐即可恢复同步；Windows 控制台/GUI 用 mpv `loadfile` 原地换片，Android 复用 ExoPlayer `setMediaItem` 并在系统选片器期间跳过后台挂起，全程不离开房间、不触发 `room:left`、LiveKit 语音不断。
+  - **协议与部署**：同步协议扩展（`docs/02-同步协议.md`），向后兼容旧客户端；**新功能需要服务端同步升级重新部署**（`syncwatch-server v0.4` 版本串不变，协议仍为 v1 兼容扩展）。
+  - **版本**：Android `versionCode` 16 / `versionName` 1.0.5；Windows 图形版与控制台版同步标为 v1.0.5。
+  - 产物：`一起看-android-v1.0.5.apk`（私用）/ `syncwatch-android-v1.0.5-release.apk`（公开）/ `一起看-windows-v1.0.5.zip`（带地址）/ `syncwatch-windows-gui-v1.0.5.zip`（公开）；旧包移入 `dist/archive/`
 
 ### 计划中
 

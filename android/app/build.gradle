@@ -11,8 +11,8 @@ android {
         applicationId "com.syncwatch.app"
         minSdk 24
         targetSdk 34
-        versionCode 15
-        versionName "1.0.4"
+        versionCode 16
+        versionName "1.0.5"
 
         // 默认服务器地址：写在 local.properties 的 syncwatch.server（该文件不入库）
         // 这样换服务器不用改代码，也不会把私人地址提交到仓库
@@ -91,6 +91,9 @@ dependencies {
     implementation 'io.livekit:livekit-android:2.30.0'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
     testImplementation 'junit:junit:4.13.2'
+    // Issue #16：本地 JVM 单元测试需要真实的 org.json（android.jar 里是抛 "not mocked" 的桩），
+    // 用于校验 Protocol.switchVideo 序列化与 parseRoomVerifyState / parseMembers 字段解析。
+    testImplementation 'org.json:json:20240303'
 }
 
 // 读取本机配置：local.properties 中的 syncwatch.server=host:port
