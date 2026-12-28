@@ -1,6 +1,6 @@
 # SyncWatch 进度账本（v0.6 Android 自动对齐）
 
-> 本文件是当前工作线的唯一状态账本（契约见 [`.agents/skills/session-handover/SKILL.md`](.agents/skills/session-handover/SKILL.md)）。
+> 本文件是当前工作线的唯一状态账本（契约见全局 skill `session-handover`）。
 > 接力顺序：§0 → [`docs/adr/0001-android-voice-chat.md`](docs/adr/0001-android-voice-chat.md) → `docs/02-同步协议.md` → §7 当前任务。
 > 本文件只记「现在在哪、下一步做什么、哪些还没验证」；设计理由在 ADR，实现事实在 `docs/`。
 > 状态机：⬜ 未开始 → 🚧 实现中 → ⏸ 阻塞(等待 X) → 🔶 待验收 → ✅ 已验收。
@@ -124,7 +124,7 @@ adb devices            # 需要至少一台真机
 docker compose version # 服务器上需要
 ```
 
-开工前在 `main` 按 [`.agents/skills/session-handover/SKILL.md`](.agents/skills/session-handover/SKILL.md) 的启动协议读 §0 与 `AGENTS.md`「会话交接配置」。功能分支只带代码与公开文档，不带内部账本、技能或 `AGENTS.md`；功能完成后从 `origin/main` 起 PR，再回 `main` 收尾。
+开工前在 `main` 按全局 skill `session-handover` 的启动协议读 §0 与 `AGENTS.md`「会话交接配置」。功能分支只带代码与公开文档，不带内部账本、技能或 `AGENTS.md`；功能完成后从 `origin/main` 起 PR，再回 `main` 收尾。
 
 ## 7. 任务清单
 
@@ -255,8 +255,8 @@ docker compose version # 服务器上需要
 | `docs/branches/android-voice/02-voice-protocol.md` | `hello` 的 `voiceUrl` / `voiceToken` 扩展 |
 | `docs/branches/android-voice/03-voice-deploy.md` | LiveKit 同机部署、端口、NAT 与排障 |
 | `docs/branches/android-voice/05-android-voice.md` | Android 生命周期、分屏、音频焦点与后续后台语音 |
-| `.agents/skills/session-handover/SKILL.md` | 会话级交接流程（通用件，项目值见 `AGENTS.md`「会话交接配置」） |
-| `.agents/skills/ledger-rotation/SKILL.md` | 里程碑级账本轮转与保留（通用件，阈值见 `AGENTS.md`） |
+| 全局 skill `session-handover` | 会话级交接流程（由全局技能库统一维护，项目值见 `AGENTS.md`「会话交接配置」） |
+| 全局 skill `ledger-rotation` | 里程碑级账本轮转与保留（由全局技能库统一维护，阈值见 `AGENTS.md`） |
 | `PROGRESS.md` | 本文件：当前进度与交接 |
 
 ## 12. 交接流水

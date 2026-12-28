@@ -12,7 +12,7 @@ SyncWatch（一起看）是「Go 信令服务器 + Windows(mpv) + Android(Media3
 
 ## 会话交接（skill `session-handover`）
 
-会话级读写、权威链、收尾与验收统一按 [`.agents/skills/session-handover/SKILL.md`](.agents/skills/session-handover/SKILL.md) 执行；项目差异只在本节下方配置。阶段切换收尾才检查 [`ledger-rotation`](.agents/skills/ledger-rotation/SKILL.md)，不在每次任务收尾触发。
+会话级读写、权威链、收尾与验收统一按全局 skill `session-handover` 执行；项目差异只在本节下方配置。阶段切换收尾才检查全局 skill `ledger-rotation`，不在每次任务收尾触发。
 
 ### 会话交接配置
 
