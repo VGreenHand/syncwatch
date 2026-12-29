@@ -18,11 +18,11 @@ SyncWatch（一起看）是「Go 信令服务器 + Windows(mpv) + Android(Media3
 
 | 配置键 | SyncWatch 取值 |
 |---|---|
-| 工作线 | 账本与交接文档的开发和收尾在 `main`；功能施工用从 `origin/main` 起的短分支（当前 `feat/android-autoalign` → PR #2），功能分支不带 `AGENTS.md`、`.agents/`、`PROGRESS.md`、`GLOSSARY.md`。 |
+| 工作线 | 账本与交接文档的开发和收尾在 `main`；功能施工用从 `origin/main` 起的短分支（当前活跃工作线与分支见 `PROGRESS.md` §0），功能分支不带 `AGENTS.md`、`.agents/`、`PROGRESS.md`、`GLOSSARY.md`。 |
 | 账本 | `PROGRESS.md` |
 | 入口节 | `## 0. 会话入口` |
 | 流水节 | `### 12.N — 标题`；列候选：`rg -n '^### 12\.' PROGRESS.md`；按完整编号（如 `(12, 34)`）取最大，不得只取前缀或按字符串比较。 |
-| 任务清单 | `## 7. 任务清单` 的状态总表（T1、T2、T3、T3.1、T4、诊断日志、T5）；收尾时翻转对应行。 |
+| 任务清单 | `## 7. 任务清单` 的状态总表（T1–T5 及派生任务行，详见 `PROGRESS.md` §7）；收尾时翻转对应行。 |
 | 任务文档路由 | `PROGRESS.md` §11 文档索引 + §7 各任务完成标准；ADR 在 `docs/adr/`，语音扩展文档在 `docs/branches/android-voice/`。 |
 | 状态副本 | 无；README、`docs/` 与任务说明只放状态指针，入口表与 §7 是唯一可写状态。 |
 | 证据位置 | 流水内写 commit / PR / 构建命令与结果 / APK 或调试产物路径与哈希 / 真机或服务器记录；项目不另建 `evidence/`。 |
