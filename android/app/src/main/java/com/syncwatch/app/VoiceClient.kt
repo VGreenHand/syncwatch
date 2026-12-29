@@ -12,9 +12,19 @@ import io.livekit.android.room.track.RemoteAudioTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import livekit.org.webrtc.RTCStatsCollectorCallback
+import livekit.org.webrtc.RTCStatsReport
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 
 /**
  * 最小 LiveKit 语音客户端：连接语音房、开关麦克风、接收远端音轨事件。
@@ -38,12 +48,18 @@ class VoiceClient(context: Context, private val diagnostics: DiagnosticLog) {
         // 语音滑杆百分比上限，与布局里的 SeekBar max 保持一致。
         // 取值统一由 VoiceCallControl 定义（issue #6 / #7），避免三处各写一个 200。
         const val MAX_GAIN_PCT = VoiceCallControl.MAX_PCT
+
+        private const val STATS_INTERVAL_MS = 30_000L
+        private const val STATS_TIMEOUT_MS = 5_000L
     }
 
     private val appContext = context.applicationContext
     private var scope: CoroutineScope? = null
     private var room: Room? = null
     private var listener: Listener? = null
+    private var statsJob: Job? = null
+    private var statsTracker: VoiceStatsTracker? = null
+    private val lastQualityByParticipant = mutableMapOf<String, String>()
 
     // 本机静音：只把远端音轨的本地播放增益压到 0，不取消订阅、不通知对方。
     @Volatile
@@ -71,6 +87,10 @@ class VoiceClient(context: Context, private val diagnostics: DiagnosticLog) {
                     is RoomEvent.Connected -> {
                         Log.i(TAG, "connected")
                         diagnostics.event("voice", "connected")
+                        if (statsTracker == null) {
+                            statsTracker = VoiceStatsTracker(System.currentTimeMillis())
+                        }
+                        startStatsLoop(s, r)
                         listener.onVoiceConnected()
                     }
                     is RoomEvent.Reconnecting -> {
@@ -79,9 +99,22 @@ class VoiceClient(context: Context, private val diagnostics: DiagnosticLog) {
                     }
                     is RoomEvent.Reconnected -> {
                         diagnostics.event("voice", "reconnected")
+                        startStatsLoop(s, r)
                         listener.onVoiceReconnected()
                     }
+                    is RoomEvent.ConnectionQualityChanged -> {
+                        val name = event.participant.name
+                            ?: event.participant.identity?.value
+                            ?: "unknown"
+                        val q = event.quality.name.lowercase(Locale.US)
+                        if (lastQualityByParticipant[name] != q) {
+                            lastQualityByParticipant[name] = q
+                            diagnostics.event("voice", "quality name=$name quality=$q")
+                        }
+                    }
                     is RoomEvent.Disconnected -> {
+                        stopStatsLoopAndSummarize()
+                        lastQualityByParticipant.clear()
                         Log.i(TAG, "disconnected reason=${event.reason} error=${event.error?.message}")
                         diagnostics.event(
                             "voice",
@@ -219,11 +252,70 @@ class VoiceClient(context: Context, private val diagnostics: DiagnosticLog) {
     }
 
     fun disconnect() {
+        stopStatsLoopAndSummarize()
+        lastQualityByParticipant.clear()
         if (room != null || scope != null) diagnostics.event("voice", "disconnect")
         listener = null
         room?.disconnect()
         room = null
         scope?.cancel()
         scope = null
+    }
+
+    private fun startStatsLoop(s: CoroutineScope, r: Room) {
+        if (statsJob?.isActive == true) return
+        statsJob = s.launch {
+            while (isActive && room === r) {
+                delay(STATS_INTERVAL_MS)
+                if (!isActive || room !== r) break
+                val sub = fetchRtcStats { cb -> r.getSubscriberRTCStats(cb) }
+                val pub = fetchRtcStats { cb -> r.getPublisherRTCStats(cb) }
+                val sample = VoiceStatsTracker.extractSample(sub, pub)
+                val line = statsTracker?.record(sample, System.currentTimeMillis())
+                if (!line.isNullOrBlank()) {
+                    diagnostics.event("voice-stats", line)
+                }
+            }
+        }
+    }
+
+    private fun stopStatsLoopAndSummarize() {
+        statsJob?.cancel()
+        statsJob = null
+        val summary = statsTracker?.buildSummary(System.currentTimeMillis())
+        statsTracker = null
+        if (!summary.isNullOrBlank()) {
+            diagnostics.event("voice-stats", summary)
+        }
+    }
+
+    private suspend fun fetchRtcStats(
+        request: (RTCStatsCollectorCallback) -> Unit
+    ): List<RtcStatEntry> {
+        val report = withTimeoutOrNull(STATS_TIMEOUT_MS) {
+            suspendCancellableCoroutine<RTCStatsReport?> { cont ->
+                val done = AtomicBoolean(false)
+                val callback = RTCStatsCollectorCallback { statsReport ->
+                    if (done.compareAndSet(false, true) && cont.isActive) {
+                        cont.resume(statsReport)
+                    }
+                }
+                try {
+                    request(callback)
+                } catch (_: Throwable) {
+                    if (done.compareAndSet(false, true) && cont.isActive) {
+                        cont.resume(null)
+                    }
+                }
+            }
+        } ?: return emptyList()
+
+        return report.statsMap.values.map { stat ->
+            RtcStatEntry(
+                type = stat.type ?: "",
+                id = stat.id ?: "",
+                members = stat.members ?: emptyMap()
+            )
+        }
     }
 }

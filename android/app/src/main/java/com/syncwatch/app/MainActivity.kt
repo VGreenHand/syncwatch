@@ -219,6 +219,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
     private var brightnessBeforePlayer = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
     private var brightnessCaptured = false
     private lateinit var diagnostics: DiagnosticLog
+    private var networkMonitor: NetworkMonitor? = null
 
     // 切后台时记录本机看到的位置，供回前台「复位」使用（跨进程存活）。
     private var leftAtPosition = -1.0
@@ -466,6 +467,7 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         bindBackNavigation()
         audioManager.registerAudioDeviceCallback(audioDeviceCallback, mainHandler)
         hadHeadsetOutput = hasHeadsetOutput()
+        networkMonitor = NetworkMonitor(this, diagnostics).also { it.start() }
         updateHomeCardWidth()
 
         handleDebugIntent()
@@ -2822,6 +2824,8 @@ class MainActivity : AppCompatActivity(), SyncEngine.Listener, SyncEngine.Player
         diagnostics.event("app", "destroy")
         mainHandler.removeCallbacksAndMessages(null)
         audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
+        networkMonitor?.stop()
+        networkMonitor = null
         resetVoiceState()
         engine?.close()
         engine = null
